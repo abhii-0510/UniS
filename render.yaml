@@ -17,7 +17,7 @@ services:
       - key: JWT_EXPIRES_IN
         value: 7d
       - key: MAX_GPS_ACCURACY_METERS
-        value: "150"
+        value: "2500"
       - key: UNIVERSITY_NAME
         value: Dev Bhoomi Uttarakhand University
       - key: UNIVERSITY_SHORT_NAME

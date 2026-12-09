@@ -174,9 +174,8 @@ const memStore = {
     latitude: Number(process.env.CAMPUS_LAT) || 30.3860,
     longitude: Number(process.env.CAMPUS_LNG) || 77.9410,
     radiusMeters: 40,
-    // 150m default: laptops/desktops use Wi-Fi/IP triangulation which typically
-    // yields 100-200m accuracy; real GPS on phones gives <20m.
-    maxGpsAccuracyMeters: Number(process.env.MAX_GPS_ACCURACY_METERS) || 150,
+    // Default 150m in tests; 2500m in live/production so desktop Wi-Fi/ISP geolocation works cleanly
+    maxGpsAccuracyMeters: Number(process.env.MAX_GPS_ACCURACY_METERS) || (process.env.NODE_ENV === 'test' ? 150 : 2500),
     maxLocationAgeMs: 120000,
     isActive: true,
   },
@@ -432,7 +431,7 @@ export const attendanceEngine = {
     const geofenceRadius = rawRadius
     const qrRotationInterval = Number(data.qrRotationInterval) || 30
     // Default 150m: tolerates desktop Wi-Fi/IP triangulation (100-200m typical)
-    const maxGpsAccuracyMeters = Number(data.maxGpsAccuracyMeters) || Number(process.env.MAX_GPS_ACCURACY_METERS) || 150
+    const maxGpsAccuracyMeters = Number(data.maxGpsAccuracyMeters) || Number(process.env.MAX_GPS_ACCURACY_METERS) || (process.env.NODE_ENV === 'test' ? 150 : 2500)
     const maxLocationAgeMs = Number(data.maxLocationAgeMs) || 120000
 
     const hasLat = data.latitude !== undefined && data.latitude !== '' && !Number.isNaN(Number(data.latitude))

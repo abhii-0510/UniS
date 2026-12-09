@@ -196,7 +196,7 @@ DEFAULT_USERS.push(
     passwordHash: DEFAULT_STUDENT_PASSWORD_HASH,
     role: 'student',
     department: 'Computer Science & Engineering',
-    semester: 3,
+    semester: 5,
     phone: '',
     status: 'active',
     profileImage: '',

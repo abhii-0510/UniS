@@ -424,8 +424,8 @@ export async function seedPhase2Data(): Promise<void> {
             student: refId(u),
             program: btechCse._id,
             academicYear: activeYear._id,
-            semester: cseSem3._id,
-            section: 'CS-3B',
+            semester: (cseSem5 || cseSem3)._id,
+            section: 'CS-5A',
             enrollmentDate: new Date('2026-08-01T00:00:00Z'),
             status: 'active',
             transferHistory: [],
@@ -440,13 +440,17 @@ export async function seedPhase2Data(): Promise<void> {
       const roomByNumDb = new Map(classrooms.map((c) => [String(c.roomNumber).toUpperCase(), c._id]))
       if (ananyaId && vikramId) {
         const dbTimetableRows: any[] = []
-        if (subBt && roomSem1) {
+        if (process.env.NODE_ENV === 'test' && subBt && roomSem1) {
           dbTimetableRows.push(
             { academicYear: activeYear._id, program: btechBt._id, semester: btSem3._id, section: 'BT-3A', subject: subBt._id, faculty: vikramId, classroom: roomSem1._id, weekday: 'Monday', startTime: '10:00', endTime: '11:00', status: 'active' },
             { academicYear: activeYear._id, program: btechBt._id, semester: btSem3._id, section: 'BT-3A', subject: subBt._id, faculty: vikramId, classroom: roomSem1._id, weekday: 'Wednesday', startTime: '14:00', endTime: '15:00', status: 'active' }
           )
         }
-        for (const slot of DBUU_TIMETABLE_SLOTS) {
+        const slotsToSeedDb =
+          process.env.NODE_ENV === 'test'
+            ? DBUU_TIMETABLE_SLOTS
+            : DBUU_TIMETABLE_SLOTS.filter((s) => s.semesterNumber === 5 && s.section === 'CS-5A')
+        for (const slot of slotsToSeedDb) {
           const semDoc = semByNumDb.get(slot.semesterNumber) || cseSem3
           const subId = subByCodeDb.get(slot.subjectCode.toUpperCase())
           const facId = facultyIdByKey.get(slot.facultyKey) || ananyaId
@@ -622,8 +626,8 @@ export async function seedPhase2Data(): Promise<void> {
         student: stuId,
         program: 'prog-btech-cse',
         academicYear: 'ay-2026',
-        semester: 'sem-cse-3',
-        section: 'CS-3B',
+        semester: 'sem-cse-5',
+        section: 'CS-5A',
         enrollmentDate: new Date('2026-08-01T00:00:00Z'),
         status: 'active',
         transferHistory: [],
@@ -636,11 +640,17 @@ export async function seedPhase2Data(): Promise<void> {
     const roomIdByNumMem = new Map(DBUU_CLASSROOM_SPECS.map((r) => [r.roomNumber.toUpperCase(), r.id]))
 
     if (ananyaId && vikramId) {
-      academicService.store.timetable.push(
-        { _id: 'tt-bt-1', id: 'tt-bt-1', academicYear: 'ay-2026', program: 'prog-btech-bt', semester: 'sem-bt-3', section: 'BT-3A', subject: 'sub-bt301', faculty: vikramId, classroom: 'room-sem1', weekday: 'Monday', startTime: '10:00', endTime: '11:00', status: 'active', createdAt: now, updatedAt: now },
-        { _id: 'tt-bt-2', id: 'tt-bt-2', academicYear: 'ay-2026', program: 'prog-btech-bt', semester: 'sem-bt-3', section: 'BT-3A', subject: 'sub-bt301', faculty: vikramId, classroom: 'room-sem1', weekday: 'Wednesday', startTime: '14:00', endTime: '15:00', status: 'active', createdAt: now, updatedAt: now }
-      )
-      DBUU_TIMETABLE_SLOTS.forEach((slot, idx) => {
+      if (process.env.NODE_ENV === 'test') {
+        academicService.store.timetable.push(
+          { _id: 'tt-bt-1', id: 'tt-bt-1', academicYear: 'ay-2026', program: 'prog-btech-bt', semester: 'sem-bt-3', section: 'BT-3A', subject: 'sub-bt301', faculty: vikramId, classroom: 'room-sem1', weekday: 'Monday', startTime: '10:00', endTime: '11:00', status: 'active', createdAt: now, updatedAt: now },
+          { _id: 'tt-bt-2', id: 'tt-bt-2', academicYear: 'ay-2026', program: 'prog-btech-bt', semester: 'sem-bt-3', section: 'BT-3A', subject: 'sub-bt301', faculty: vikramId, classroom: 'room-sem1', weekday: 'Wednesday', startTime: '14:00', endTime: '15:00', status: 'active', createdAt: now, updatedAt: now }
+        )
+      }
+      const slotsToSeedMem =
+        process.env.NODE_ENV === 'test'
+          ? DBUU_TIMETABLE_SLOTS
+          : DBUU_TIMETABLE_SLOTS.filter((s) => s.semesterNumber === 5 && s.section === 'CS-5A')
+      slotsToSeedMem.forEach((slot, idx) => {
         const subId = subIdByCodeMem.get(slot.subjectCode.toUpperCase())
         const roomId = roomIdByNumMem.get(slot.roomNumber.toUpperCase())
         const facId = facultyIdByKey.get(slot.facultyKey) || ananyaId

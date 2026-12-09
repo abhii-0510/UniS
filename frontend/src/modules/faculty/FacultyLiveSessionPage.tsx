@@ -21,6 +21,7 @@ import {
 import { attendanceApi, subjectsApi, classroomsApi, timetableApi } from '../../services/api'
 import { getAttendanceSocket } from '../../services/socket'
 import { useSystemConfig } from '../system/SystemConfigContext'
+import { requestDeviceLocation } from '../../shared/utils/geolocation'
 
 function toLocalDateTimeInput(epochMs: number): string {
   const d = new Date(epochMs)
@@ -223,15 +224,15 @@ export function FacultyLiveSessionPage() {
     }
     setIsDetectingGps(true)
     setLiveGpsCaptured(false)
-    navigator.geolocation.getCurrentPosition(
+    requestDeviceLocation(
       (pos) => {
         setIsDetectingGps(false)
         const lat = Number(pos.coords.latitude.toFixed(6))
         const lng = Number(pos.coords.longitude.toFixed(6))
         const accuracy = Math.round(pos.coords.accuracy || 0)
 
-        // Guard against coarse network/IP geolocation (e.g. desktop ISP routing through distant regional hubs)
-        if (accuracy > 500) {
+        // Guard against very coarse regional IP fallback (>2500m)
+        if (accuracy > 2500) {
           setGpsNotice(
             `Browser reported coarse network/IP location (±${accuracy}m accuracy — common desktop ISP fallback). Kept ${anchor.label} anchor (${anchor.lat.toFixed(5)}, ${anchor.lng.toFixed(5)}); click the map to pin your exact classroom or retry from mobile GPS.`
           )
@@ -265,8 +266,7 @@ export function FacultyLiveSessionPage() {
             `Location permission denied or timed out (${geoErr.message || 'GPS unavailable'}). Using ${anchor.label} anchor; click map to adjust.`
           )
         }
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+      }
     )
   }
 
@@ -574,7 +574,7 @@ export function FacultyLiveSessionPage() {
                   ...p,
                   subjectId: subId,
                   classroomId: p.classroomId || slotRoomId,
-                  section: p.section || matchSlot?.section || 'CS-3A',
+                  section: p.section || matchSlot?.section || 'CS-5A',
                   geofenceRadius: slotRoom
                     ? String(Math.min(40, Number(slotRoom.geofenceRadius || 40)))
                     : p.geofenceRadius,

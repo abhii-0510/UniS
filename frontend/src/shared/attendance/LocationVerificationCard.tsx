@@ -46,11 +46,13 @@ export function LocationVerificationCard({
       center: [safeLat, safeLng],
       zoom: 18,
       zoomControl: true,
-      attributionControl: false,
+      attributionControl: true,
     })
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+      subdomains: 'abcd',
+      maxZoom: 20,
+      attribution: '&copy; OpenStreetMap &copy; CARTO',
     }).addTo(map)
 
     if (onPickLocation) {
@@ -113,7 +115,7 @@ export function LocationVerificationCard({
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <span className="font-bold text-[#172033] flex items-center gap-1.5">
           <MapPin className="w-4 h-4 text-blue-600" />
-          OpenStreetMap Geofence • Room {classroomName}
+          Campus Geofence Map • Room {classroomName}
         </span>
         <span className="px-2 py-0.5 rounded-full bg-blue-50/80 text-blue-700 font-bold border border-blue-200/80 flex items-center gap-1">
           <Compass className="w-3 h-3" /> {cappedRadius}m Radius (Max 40m)
@@ -127,7 +129,7 @@ export function LocationVerificationCard({
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B] font-mono">
         <span>Anchor: {classroomLat.toFixed(5)}, {classroomLng.toFixed(5)}</span>
-        <span>{onPickLocation ? 'Click map to adjust classroom pin' : 'OpenStreetMap / Leaflet'}</span>
+        <span>{onPickLocation ? 'Click map to adjust classroom pin' : 'Carto / Leaflet'}</span>
       </div>
     </GlassCard>
   )

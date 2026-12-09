@@ -41,18 +41,20 @@ export async function seedPhase3Data(): Promise<void> {
     const subDsa = subjects.find((s) => s.code === 'CS-302')
     const subOs = subjects.find((s) => s.code === 'CS-303')
     const subBt = subjects.find((s) => s.code === 'BT-301')
-    const subWebTech = subjects.find((s) => s.code === '24CSE205')
-    const subDigElec = subjects.find((s) => s.code === '24CSE202')
-    const subDaa = subjects.find((s) => s.code === '24CSE203')
-    const subCseOs = subjects.find((s) => s.code === '24CSE204')
-    const subOop = subjects.find((s) => s.code === '24CSE201')
+    const sub5Ooad = subjects.find((s) => s.code === '24CSE301')
+    const sub5Mp = subjects.find((s) => s.code === '24CSE302')
+    const sub5Se = subjects.find((s) => s.code === '24CSE303')
+    const sub5Crypto = subjects.find((s) => s.code === '24CSE304')
+    const sub5WebApi = subjects.find((s) => s.code === '24CSE305')
+    const sub5Dsa = subjects.find((s) => s.code === 'DSA01')
     const roomA204 = rooms.find((r) => r.roomNumber === 'A-204')
     const roomA205 = rooms.find((r) => r.roomNumber === 'A-205')
     const roomSem1 = rooms.find((r) => r.roomNumber === 'SEMINAR HALL-1') || roomA205
-    const room1112 = rooms.find((r) => r.roomNumber === '1112') || roomA204
+    const room1118 = rooms.find((r) => r.roomNumber === '1118') || roomA204
     const progCse = programs.find((p) => p.code === 'BTECH-CSE')
     const progBt = programs.find((p) => p.code === 'BTECH-BT')
     const sem3 = semesters.find((s) => s.semesterNumber === 3 && refId(s.program) === refId(progCse))
+    const sem5 = semesters.find((s) => s.semesterNumber === 5 && refId(s.program) === refId(progCse)) || sem3
     const semBt3 = semesters.find((s) => s.semesterNumber === 3 && refId(s.program) === refId(progBt))
 
     if (!ananya || !vikram || !abhinav || !subDbms || !subDsa || !roomA204 || !roomA205 || !progCse || !sem3) {
@@ -62,14 +64,12 @@ export async function seedPhase3Data(): Promise<void> {
     const userIdByErp = new Map<string, string>(
       allUsers.filter((u: any) => u.erpId).map((u: any) => [String(u.erpId).toUpperCase(), refId(u)])
     )
-    const abhishekDhimanId = userIdByErp.get('DBUU-FAC-305') || ananyaIdFromSeed(ananya)
-    const arjunSinghId = userIdByErp.get('DBUU-FAC-302') || ananyaIdFromSeed(ananya)
-    const dhajvirId = userIdByErp.get('DBUU-FAC-303') || ananyaIdFromSeed(vikram)
-    const gunjanId = userIdByErp.get('DBUU-FAC-310') || ananyaIdFromSeed(ananya)
-    const nf01Id = userIdByErp.get('DBUU-FAC-317') || ananyaIdFromSeed(ananya)
-    function ananyaIdFromSeed(u: any) {
-      return refId(u)
-    }
+    const sumitId = userIdByErp.get('DBUU-FAC-322') || refId(ananya)
+    const rakeshId = userIdByErp.get('DBUU-FAC-323') || refId(ananya)
+    const vijayashreeId = userIdByErp.get('DBUU-FAC-324') || refId(vikram)
+    const sanjayId = userIdByErp.get('DBUU-FAC-315') || refId(ananya)
+    const mukeshRajputId = userIdByErp.get('DBUU-FAC-325') || refId(ananya)
+    const mukeshKumarId = userIdByErp.get('DBUU-FAC-327') || refId(ananya)
 
     const ananyaId = refId(ananya)
     const vikramId = refId(vikram)
@@ -121,7 +121,7 @@ export async function seedPhase3Data(): Promise<void> {
         qrEnabled: true,
         geofenceRadius: 40,
         qrRotationInterval: 30,
-        maxGpsAccuracyMeters: 100,
+        maxGpsAccuracyMeters: process.env.NODE_ENV === 'test' ? 100 : 2500,
         maxLocationAgeMs: 120000,
         startedAt: status === 'scheduled' ? null : start,
         endedAt: status === 'completed' ? end : null,
@@ -147,24 +147,43 @@ export async function seedPhase3Data(): Promise<void> {
       )
     }
 
-    if (process.env.NODE_ENV !== 'test' && subWebTech && subDigElec && subDaa && subCseOs && subOop && room1112) {
-      const cs3bSubjects = [
-        { sub: subWebTech, fac: abhishekDhimanId },
-        { sub: subDigElec, fac: arjunSinghId },
-        { sub: subDaa, fac: dhajvirId },
-        { sub: subCseOs, fac: gunjanId },
-        { sub: subOop, fac: nf01Id },
+    if (process.env.NODE_ENV !== 'test' && sub5Ooad && sub5Mp && sub5Se && sub5Crypto && sub5WebApi && room1118 && sem5) {
+      if (sub5Ooad && roomSem1) {
+        const live5aSpec = buildSessionSpec(
+          'ATT-SEED-LIVE-CS5A',
+          sub5Ooad,
+          sumitId,
+          roomSem1,
+          progCse,
+          sem5,
+          'CS-5A',
+          new Date(now - 5 * 60000),
+          'active',
+          120
+        )
+        live5aSpec.geofenceEnabled = false
+        live5aSpec.qrEnabled = false
+        ;(live5aSpec as any).faceVerificationEnabled = true
+        sessionSpecs.push(live5aSpec)
+      }
+
+      const cs5aSubjects = [
+        { sub: sub5Ooad, fac: sumitId },
+        { sub: sub5Mp, fac: rakeshId },
+        { sub: sub5Se, fac: vijayashreeId },
+        { sub: sub5Crypto, fac: sanjayId },
+        { sub: sub5WebApi, fac: mukeshRajputId },
       ]
-      // 100 completed sessions across the 5 CS-3B subjects (20 per subject) over past weekdays
+      // 100 completed sessions across the 5 CS-5A (Sem 5 Sec A) subjects over past weekdays
       for (let i = 0; i < 100; i++) {
-        const pair = cs3bSubjects[i % cs3bSubjects.length]
+        const pair = cs5aSubjects[i % cs5aSubjects.length]
         const daysAgo = 105 - i
         const slotHour = 9 + (i % 5)
         const start = new Date(now - daysAgo * 86400000)
         start.setHours(slotHour, 40, 0, 0)
-        const code = `ATT-SEED-CS3B-${String(i + 1).padStart(3, '0')}`
+        const code = `ATT-SEED-CS5A-${String(i + 1).padStart(3, '0')}`
         sessionSpecs.push(
-          buildSessionSpec(code, pair.sub, pair.fac, room1112, progCse, sem3, 'CS-3B', start, 'completed')
+          buildSessionSpec(code, pair.sub, pair.fac, room1118, progCse, sem5, 'CS-5A', start, 'completed')
         )
       }
     }
@@ -226,7 +245,7 @@ export async function seedPhase3Data(): Promise<void> {
       add('ATT-SEED-HIST-10', snehaId, 'present', 12)
       add('ATT-SEED-HIST-11', snehaId, 'present', 15)
 
-      // CS-3B (72 B.Tech CSE students): unique attendance percentage (29%..100%) per student
+      // CS-5A (Sem 5 Sec A — 72 B.Tech CSE students): unique attendance percentage (29%..100%) per student
       if (process.env.NODE_ENV !== 'test') {
         BTCSE_STUDENTS.forEach((stu, idx) => {
           const stuId = userIdByErp.get(stu.erpId.toUpperCase()) || null
@@ -234,7 +253,7 @@ export async function seedPhase3Data(): Promise<void> {
           // gcd(29, 72) === 1 => strictly unique target attendance count (29..100) for all 72 students
           const targetAttended = 29 + ((idx * 29 + 37) % 72)
           for (let sIdx = 0; sIdx < 100; sIdx++) {
-            const code = `ATT-SEED-CS3B-${String(sIdx + 1).padStart(3, '0')}`
+            const code = `ATT-SEED-CS5A-${String(sIdx + 1).padStart(3, '0')}`
             // Spread absences evenly/deterministically across the 100 sessions
             const orderScore = (sIdx * 37 + idx * 13) % 100
             const isAttended = orderScore < targetAttended

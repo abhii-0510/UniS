@@ -31,6 +31,7 @@ import {
 } from '../../shared/attendance'
 import { attendanceApi } from '../../services/api'
 import { getAttendanceSocket } from '../../services/socket'
+import { requestDeviceLocation } from '../../shared/utils/geolocation'
 
 type MarkFlowState =
   | 'no_active_session'
@@ -209,7 +210,7 @@ export function StudentMarkAttendancePage() {
     setFlowState('locating')
     setErrorMsg(null)
 
-    navigator.geolocation.getCurrentPosition(
+    requestDeviceLocation(
       async (pos) => {
         const payload = {
           lat: pos.coords.latitude,
@@ -219,9 +220,7 @@ export function StudentMarkAttendancePage() {
         }
         setCoords(payload)
 
-        // Warn the student if the device is using Wi-Fi/IP location (accuracy > 100m)
-        // The backend now accepts up to 150m so this is advisory only.
-        if (payload.accuracy > 100) {
+        if (payload.accuracy > 500) {
           toast(`📡 Location accuracy is ±${Math.round(payload.accuracy)}m (Wi-Fi/desktop signal). Verifying…`, { icon: '⚠️' })
         }
 
@@ -281,8 +280,7 @@ export function StudentMarkAttendancePage() {
         setErrorMsg(msg)
         setFlowState('location_required')
         toast.error(msg)
-      },
-      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
+      }
     )
   }
 

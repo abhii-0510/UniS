@@ -52,7 +52,7 @@ export function TimetablePage() {
     academicYear: '',
     program: '',
     semester: '',
-    section: 'CS-3A',
+    section: 'CS-5A',
     subject: '',
     faculty: '',
     classroom: '',
@@ -110,7 +110,7 @@ export function TimetablePage() {
       academicYear: activeAy?._id || '',
       program: defProg?._id || '',
       semester: defSem?._id || '',
-      section: 'CS-3A',
+      section: 'CS-5A',
       subject: defSub?._id || '',
       faculty: defSub?.assignedFaculty?._id || facultyList[0]?._id || '',
       classroom: classrooms[0]?._id || '',
@@ -129,7 +129,7 @@ export function TimetablePage() {
       academicYear: entry.academicYear?._id || entry.academicYear || '',
       program: entry.program?._id || entry.program || '',
       semester: entry.semester?._id || entry.semester || '',
-      section: entry.section || 'CS-3A',
+      section: entry.section || 'CS-5A',
       subject: entry.subject?._id || entry.subject || '',
       faculty: entry.faculty?._id || entry.faculty || '',
       classroom: entry.classroom?._id || entry.classroom || '',
@@ -197,11 +197,7 @@ export function TimetablePage() {
     }
   }
 
-  const SECTION_OPTIONS = [
-    'CS-3A', 'CS-3B', 'CS-3C', 'CS-3D', 'CS-3E', 'CS-3F', 'CS-3G',
-    'CS-5A', 'CS-5B', 'CS-5C', 'CS-5D', 'CS-5E', 'CS-5F',
-    'CS-7A', 'CS-7B', 'CS-7C', 'BT-3A',
-  ]
+  const SECTION_OPTIONS = ['CS-5A']
 
   return (
     <div className="space-y-6">
