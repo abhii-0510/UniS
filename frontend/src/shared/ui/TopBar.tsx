@@ -52,39 +52,41 @@ export function TopBar({ onMobileMenuClick, user }: TopBarProps) {
   return (
     <header className="bg-gradient-to-r from-white/70 via-white/60 to-white/70 backdrop-blur-2xl border-b border-white/80 sticky top-0 z-20 shadow-[0_4px_24px_-6px_rgba(15,23,42,0.05)]">
       {/* Main Topbar */}
-      <div className="min-h-16 py-2 flex items-center px-4 sm:px-6 gap-3 sm:gap-4">
-        <button
-          onClick={onMobileMenuClick}
-          className="lg:hidden p-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
-          aria-label="Open mobile menu"
-        >
-          <Menu className="w-5 h-5" />
-        </button>
+      <div className="min-h-16 py-2 flex items-center justify-between px-4 sm:px-6 gap-3 sm:gap-4">
+        <div className="flex items-center gap-3 min-w-0 flex-1">
+          <button
+            onClick={onMobileMenuClick}
+            className="lg:hidden flex-shrink-0 p-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+            aria-label="Open mobile menu"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
 
-        {/* Compact mobile brand crest */}
-        <div className="flex sm:hidden items-center gap-2 flex-shrink-0">
-          <BrandLogo variant="crest" size="sm" />
-          <span className="font-extrabold text-base text-[#172033] tracking-tight">
-            Uni<span className="theme-gradient-text">S</span>
-          </span>
+          {/* Compact mobile brand crest */}
+          <div className="flex sm:hidden items-center gap-2 flex-shrink-0">
+            <BrandLogo variant="crest" size="sm" />
+            <span className="font-extrabold text-base text-[#172033] tracking-tight">
+              Uni<span className="theme-gradient-text">S</span>
+            </span>
+          </div>
+
+          {/* University selector (desktop/tablet inline; shown cleanly below on mobile) */}
+          <div className="hidden sm:flex items-center min-w-0 max-w-full">
+            <UniversitySelect variant="pill" align="left" />
+          </div>
+
+          {/* Search input (shown on wide screens so university name never crowds notifications) */}
+          <div className="hidden xl:block flex-1 min-w-0 max-w-xs relative ml-2">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search students, professors, classrooms..."
+              className="w-full pl-10 pr-4 py-2 bg-slate-50/80 border border-slate-200/80 rounded-full text-xs sm:text-sm text-[#172033] placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all shadow-xs"
+            />
+          </div>
         </div>
 
-        {/* University selector */}
-        <div className="min-w-0 flex-shrink">
-          <UniversitySelect variant="pill" align="left" />
-        </div>
-
-        {/* Search input */}
-        <div className="flex-1 min-w-[160px] max-w-sm relative hidden md:block">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-          <input
-            type="text"
-            placeholder="Search students, professors, classrooms..."
-            className="w-full pl-10 pr-4 py-2 bg-slate-50/80 border border-slate-200/80 rounded-full text-xs sm:text-sm text-[#172033] placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all shadow-xs"
-          />
-        </div>
-
-        <div className="flex items-center gap-2 sm:gap-3 ml-auto" ref={dropdownRef}>
+        <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0" ref={dropdownRef}>
           {/* Notifications */}
           <div className="relative">
             <button
@@ -192,6 +194,11 @@ export function TopBar({ onMobileMenuClick, user }: TopBarProps) {
             )}
           </div>
         </div>
+      </div>
+
+      {/* Dedicated mobile row for University Selector so it never collides with Bell/Avatar */}
+      <div className="sm:hidden px-4 pb-2.5 flex items-center">
+        <UniversitySelect variant="pill" align="left" className="w-full" />
       </div>
     </header>
   )

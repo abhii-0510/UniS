@@ -117,7 +117,7 @@ export function UniversitySelect({
   }
 
   return (
-    <div ref={containerRef} className={cn('relative', variant === 'field' ? 'w-full space-y-1.5' : 'inline-block', className)}>
+    <div ref={containerRef} className={cn('relative', variant === 'field' ? 'w-full space-y-1.5' : 'inline-flex max-w-full min-w-0', className)}>
       {label && variant === 'field' && (
         <label className="block text-xs font-semibold text-[#172033] tracking-wide">
           {label}
