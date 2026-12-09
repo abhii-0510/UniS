@@ -35,3 +35,6 @@ services:
       # Optional: paste a free MongoDB Atlas M0 URI in Render dashboard for permanent DB storage
       - key: MONGODB_URI
         value: ""
+      # Optional: paste Google Maps JS API key in Render Dashboard Environment for Google Maps view
+      - key: GOOGLE_MAPS_API_KEY
+        value: ""

@@ -102,6 +102,7 @@ export const systemConfigService = {
       guardianPortalEnabled: cfg.guardianPortalEnabled,
       attendanceMinThreshold: cfg.attendanceMinThreshold,
       googleClientId: process.env.GOOGLE_CLIENT_ID || '',
+      googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY || '',
     }
   },
 

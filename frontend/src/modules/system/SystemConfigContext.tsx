@@ -22,6 +22,7 @@ export interface PublicSystemConfig {
   guardianPortalEnabled: boolean
   attendanceMinThreshold: number
   googleClientId?: string
+  googleMapsApiKey?: string
 }
 
 export const FALLBACK_UNIVERSITIES: UniversityOption[] = [
@@ -135,6 +136,7 @@ const DEFAULT_PUBLIC_CONFIG: PublicSystemConfig = {
   guardianPortalEnabled: true,
   attendanceMinThreshold: 75,
   googleClientId: '',
+  googleMapsApiKey: '',
 }
 
 interface SystemConfigContextType {
