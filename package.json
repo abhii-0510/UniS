@@ -1,7 +1,7 @@
 {
   "name": "unis-root",
   "version": "1.0.0",
-  "description": "UniS monorepo — use npm commands in frontend/ or backend/ directories",
+  "description": "UniS — University Intelligence System for Smart Attendance, Biometric Verification & Academic Governance",
   "private": true,
   "scripts": {
     "dev:frontend": "npm run dev --prefix frontend",

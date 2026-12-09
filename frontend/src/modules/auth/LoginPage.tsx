@@ -23,28 +23,28 @@ const PORTAL_TABS: Array<{
     id: 'student',
     label: 'Student',
     icon: UserCheck,
-    placeholder: '24BTCSE0074, email, or Abhinav Chauhan',
-    hint: 'Access your timetable, GPS/QR attendance, analytics, and report card.',
+    placeholder: 'Enter email, ERP ID, or full name',
+    hint: 'Access your timetable, verified attendance, analytics, and report card.',
   },
   {
     id: 'faculty',
     label: 'Faculty',
     icon: GraduationCap,
-    placeholder: 'DBUU-FAC-327, email, or Mukesh Kumar',
+    placeholder: 'Enter email, Faculty ID, or full name',
     hint: 'Manage live attendance sessions, subjects, teaching timetable, and rosters.',
   },
   {
     id: 'admin',
     label: 'Admin',
     icon: ShieldCheck,
-    placeholder: 'admin@dbuu.ac.in or DBUU-ADM-001',
+    placeholder: 'Enter admin email or ID',
     hint: 'Manage departments, timetables, users, backups, and campus oversight.',
   },
   {
     id: 'guardian',
     label: 'Guardian',
     icon: Users,
-    placeholder: 'guardian@dbuu.ac.in or DBUU-GRD-001',
+    placeholder: 'Enter guardian email or ID',
     hint: 'View consent-authorized ward attendance reports and notifications.',
   },
 ]
@@ -199,7 +199,7 @@ export function LoginPage() {
             </motion.div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
             <UniversitySelect label="Select University" variant="field" />
 
             <FormInput
@@ -207,7 +207,7 @@ export function LoginPage() {
               placeholder={activeTabMeta.placeholder}
               value={identifier}
               onChange={(e) => setIdentifier(e.target.value)}
-              autoComplete="username"
+              autoComplete="off"
               required
             />
 
@@ -217,7 +217,7 @@ export function LoginPage() {
               isPassword
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              autoComplete="current-password"
+              autoComplete="new-password"
               required
             />
 
