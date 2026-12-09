@@ -1,0 +1,255 @@
+// AttendIQ Prisma Schema (SQLite for local zero-dependency development, Postgres compatible)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Users & Auth ──────────────────────────────────────────────────────────────
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  role         String   @default("student") // student | employee | admin | parent
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  studentProfile  StudentProfile?
+  employeeProfile EmployeeProfile?
+  parentProfile   ParentProfile?
+  sessions        AuthSession[]
+  notifications   Notification[]
+
+  @@map("users")
+}
+
+model AuthSession {
+  sid       String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@map("auth_sessions")
+}
+
+// ─── Profiles ─────────────────────────────────────────────────────────────────
+
+model StudentProfile {
+  id           String  @id @default(uuid())
+  userId       String  @unique
+  user         User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  erpId        String  @unique
+  name         String
+  program      String  @default("B.TECH CS")
+  groupName    String?
+  school       String  @default("SOEC")
+  phone        String?
+  avatarUrl    String?
+
+  enrollments        Enrollment[]
+  attendanceRecords  AttendanceRecord[]
+  correctionRequests CorrectionRequest[]
+  parentLinks        ParentStudent[]
+
+  @@map("student_profiles")
+}
+
+model EmployeeProfile {
+  id          String  @id @default(uuid())
+  userId      String  @unique
+  user        User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  employeeId  String  @unique
+  name        String
+  department  String  @default("Computer Science Dept.")
+  designation String  @default("Associate Professor")
+  phone       String?
+  avatarUrl   String?
+
+  classAssignments   ClassAssignment[]
+  attendanceSessions AttendanceSession[]
+
+  @@map("employee_profiles")
+}
+
+model ParentProfile {
+  id     String  @id @default(uuid())
+  userId String  @unique
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name   String
+  phone  String?
+
+  linkedStudents ParentStudent[]
+
+  @@map("parent_profiles")
+}
+
+model ParentStudent {
+  parentId  String
+  studentId String
+  parent    ParentProfile  @relation(fields: [parentId], references: [id], onDelete: Cascade)
+  student   StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@id([parentId, studentId])
+  @@map("parent_students")
+}
+
+// ─── Academics ────────────────────────────────────────────────────────────────
+
+model AcademicYear {
+  id        String   @id @default(uuid())
+  label     String   // e.g. "2024-25"
+  startDate DateTime
+  endDate   DateTime
+  isActive  Boolean  @default(false)
+
+  semesters Semester[]
+
+  @@map("academic_years")
+}
+
+model Semester {
+  id             String       @id @default(uuid())
+  academicYearId String
+  academicYear   AcademicYear @relation(fields: [academicYearId], references: [id])
+  label          String       // e.g. "Odd 2024"
+  startDate      DateTime
+  endDate        DateTime
+  isCurrent      Boolean      @default(false)
+
+  subjects Subject[]
+
+  @@map("semesters")
+}
+
+model Subject {
+  id         String   @id @default(uuid())
+  semesterId String
+  semester   Semester @relation(fields: [semesterId], references: [id])
+  code       String
+  name       String
+  department String
+  credits    Int      @default(3)
+
+  classAssignments ClassAssignment[]
+
+  @@map("subjects")
+}
+
+model ClassAssignment {
+  id          String          @id @default(uuid())
+  employeeId  String
+  employee    EmployeeProfile @relation(fields: [employeeId], references: [id])
+  subjectId   String
+  subject     Subject         @relation(fields: [subjectId], references: [id])
+  sectionName String          // e.g. "Sec A"
+  roomId      String?
+
+  enrollments Enrollment[]
+  sessions    AttendanceSession[]
+
+  @@unique([employeeId, subjectId, sectionName])
+  @@map("class_assignments")
+}
+
+model Enrollment {
+  id                String          @id @default(uuid())
+  studentId         String
+  student           StudentProfile  @relation(fields: [studentId], references: [id])
+  classAssignmentId String
+  classAssignment   ClassAssignment @relation(fields: [classAssignmentId], references: [id])
+  enrolledAt        DateTime        @default(now())
+
+  @@unique([studentId, classAssignmentId])
+  @@map("enrollments")
+}
+
+// ─── Attendance ───────────────────────────────────────────────────────────────
+
+model AttendanceSession {
+  id                String          @id @default(uuid())
+  classAssignmentId String
+  classAssignment   ClassAssignment @relation(fields: [classAssignmentId], references: [id])
+  createdById       String
+  createdBy         EmployeeProfile @relation(fields: [createdById], references: [id])
+  status            String          @default("scheduled") // scheduled | open | closed | finalized
+  scheduledAt       DateTime
+  openedAt          DateTime?
+  closedAt          DateTime?
+  finalizedAt       DateTime?
+  qrChallenge       String?
+  qrExpiresAt       DateTime?
+  geofenceId        String?
+
+  records AttendanceRecord[]
+
+  @@map("attendance_sessions")
+}
+
+model AttendanceRecord {
+  id        String            @id @default(uuid())
+  sessionId String
+  session   AttendanceSession @relation(fields: [sessionId], references: [id])
+  studentId String
+  student   StudentProfile    @relation(fields: [studentId], references: [id])
+  status    String            @default("not_marked") // present | absent | late | excused | not_marked
+  markedAt  DateTime?
+  latitude  Float?
+  longitude Float?
+  accuracy  Float?
+  isInside  Boolean?
+  ipAddress String?
+
+  corrections CorrectionRequest[]
+
+  @@unique([sessionId, studentId])
+  @@map("attendance_records")
+}
+
+model CorrectionRequest {
+  id              String           @id @default(uuid())
+  recordId        String
+  record          AttendanceRecord @relation(fields: [recordId], references: [id])
+  studentId       String
+  student         StudentProfile   @relation(fields: [studentId], references: [id])
+  requestedStatus String
+  reason          String
+  status          String           @default("pending") // pending | approved | rejected
+  createdAt       DateTime         @default(now())
+  resolvedAt      DateTime?
+
+  @@map("correction_requests")
+}
+
+// ─── Notifications ────────────────────────────────────────────────────────────
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  body      String
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@map("notifications")
+}
+
+// ─── Geofence ─────────────────────────────────────────────────────────────────
+
+model GeofencePolicy {
+  id           String  @id @default(uuid())
+  name         String
+  latitude     Float
+  longitude    Float
+  radiusMeters Float
+  isActive     Boolean @default(true)
+
+  @@map("geofence_policies")
+}

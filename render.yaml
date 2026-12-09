@@ -1,0 +1,37 @@
+services:
+  - type: web
+    name: unis-campus-portal
+    runtime: node
+    plan: free
+    region: singapore
+    healthCheckPath: /health
+    buildCommand: npm install --include=dev --prefix backend && npm install --include=dev --prefix frontend && npm run build --prefix frontend && npm run build --prefix backend
+    startCommand: npm run start --prefix backend
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SEED_SAMPLE_DATA
+        value: "true"
+      - key: BCRYPT_ROUNDS
+        value: "10"
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      - key: MAX_GPS_ACCURACY_METERS
+        value: "150"
+      - key: UNIVERSITY_NAME
+        value: Dev Bhoomi Uttarakhand University
+      - key: UNIVERSITY_SHORT_NAME
+        value: DBUU
+      - key: CAMPUS_LOCATION
+        value: DBUU Naugaon Campus, Dehradun
+      - key: CAMPUS_LAT
+        value: "30.3860"
+      - key: CAMPUS_LNG
+        value: "77.9410"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: SESSION_SECRET
+        generateValue: true
+      # Optional: paste a free MongoDB Atlas M0 URI in Render dashboard for permanent DB storage
+      - key: MONGODB_URI
+        value: ""
