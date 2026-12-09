@@ -290,7 +290,10 @@ export async function seedPhase2Data(): Promise<void> {
           assignedFaculty: vikramId,
           status: 'active',
         },
-        ...DBUU_SUBJECT_SPECS.map((s) => ({
+        ...(process.env.NODE_ENV === 'test'
+          ? DBUU_SUBJECT_SPECS
+          : DBUU_SUBJECT_SPECS.filter((s) => s.semesterNumber === 5)
+        ).map((s) => ({
           name: s.name,
           code: s.code,
           department: cseDept._id,
@@ -521,7 +524,10 @@ export async function seedPhase2Data(): Promise<void> {
       { _id: 'sub-cs301p', id: 'sub-cs301p', name: 'DBMS Practical Laboratory', code: 'CS-301P', department: 'dept-cse', program: 'prog-btech-cse', semester: 'sem-cse-3', credits: 2, subjectType: 'Laboratory', weeklyLectureHours: 0, practicalHours: 2, assignedFaculty: ananyaId, status: 'active', createdAt: now, updatedAt: now },
       { _id: 'sub-cs303', id: 'sub-cs303', name: 'Operating Systems', code: 'CS-303', department: 'dept-cse', program: 'prog-btech-cse', semester: 'sem-cse-3', credits: 4, subjectType: 'Theory', weeklyLectureHours: 3, practicalHours: 0, assignedFaculty: ananyaId, status: 'active', createdAt: now, updatedAt: now },
       { _id: 'sub-bt301', id: 'sub-bt301', name: 'Molecular Biology', code: 'BT-301', department: 'dept-bt', program: 'prog-btech-bt', semester: 'sem-bt-3', credits: 4, subjectType: 'Theory', weeklyLectureHours: 4, practicalHours: 0, assignedFaculty: vikramId, status: 'active', createdAt: now, updatedAt: now },
-      ...DBUU_SUBJECT_SPECS.map((s) => ({
+      ...(process.env.NODE_ENV === 'test'
+        ? DBUU_SUBJECT_SPECS
+        : DBUU_SUBJECT_SPECS.filter((s) => s.semesterNumber === 5)
+      ).map((s) => ({
         _id: s.id,
         id: s.id,
         name: s.name,

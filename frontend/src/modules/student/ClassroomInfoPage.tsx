@@ -1,28 +1,46 @@
 import { useState, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import { Layers, MapPin, Users } from 'lucide-react'
+import { Layers, MapPin, UserCheck, Users } from 'lucide-react'
 import { PageHeader } from '../../shared/ui/PageHeader'
 import { GlassCard } from '../../shared/ui/GlassCard'
+import { PrimaryButton } from '../../shared/ui/Buttons'
 import { StatusBadge } from '../../shared/ui/StatusBadge'
 import { LoadingSkeleton, EmptyState } from '../../shared/ui/States'
-import { classroomsApi, timetableApi } from '../../services/api'
+import { attendanceApi, classroomsApi, timetableApi } from '../../services/api'
 
 export function ClassroomInfoPage() {
+  const navigate = useNavigate()
   const [classrooms, setClassrooms] = useState<any[]>([])
   const [myRoomIds, setMyRoomIds] = useState<Set<string>>(new Set())
+  const [liveSessionByRoom, setLiveSessionByRoom] = useState<Map<string, any>>(new Map())
   const [isLoading, setIsLoading] = useState(true)
 
   useEffect(() => {
     async function load() {
       setIsLoading(true)
       try {
-        const [roomRes, ttRes] = await Promise.all([classroomsApi.list(), timetableApi.getMy()])
+        const [roomRes, ttRes, sessRes] = await Promise.all([
+          classroomsApi.list(),
+          timetableApi.getMy(),
+          attendanceApi.listSessions(),
+        ])
         if (roomRes.success) setClassrooms(roomRes.data)
         if (ttRes.success) {
           const ids = new Set<string>(
             ttRes.data.map((t: any) => t.classroom?._id || t.classroom?.id || t.classroom).filter(Boolean)
           )
           setMyRoomIds(ids)
+        }
+        if (sessRes.success) {
+          const activeMap = new Map<string, any>()
+          for (const s of sessRes.data || []) {
+            if (s.status === 'active') {
+              const rid = s.classroomId?._id || s.classroomId?.id || s.classroomId
+              if (rid) activeMap.set(rid, s)
+            }
+          }
+          setLiveSessionByRoom(activeMap)
         }
       } catch (err: any) {
         toast.error(err.response?.data?.message || 'Failed to load classroom directory')
@@ -52,7 +70,8 @@ export function ClassroomInfoPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {classrooms.map((c) => {
             const id = c._id || c.id
-            const isScheduled = myRoomIds.has(id)
+            const liveSess = liveSessionByRoom.get(id)
+            const isScheduled = myRoomIds.has(id) || Boolean(liveSess)
             return (
               <GlassCard
                 key={id}
@@ -64,7 +83,11 @@ export function ClassroomInfoPage() {
                       {c.roomNumber}
                     </span>
                     <div className="flex items-center gap-1.5">
-                      {isScheduled && <StatusBadge status="My Class" variant="live" />}
+                      {liveSess ? (
+                        <StatusBadge status="Live Session" variant="live" />
+                      ) : isScheduled ? (
+                        <StatusBadge status="My Class" variant="present" />
+                      ) : null}
                       <StatusBadge status={c.roomType} variant="student" />
                     </div>
                   </div>
@@ -91,6 +114,22 @@ export function ClassroomInfoPage() {
                     </div>
                   )}
                 </div>
+
+                {isScheduled && (
+                  <div className="mt-4 pt-3 border-t border-slate-100">
+                    <PrimaryButton
+                      type="button"
+                      size="sm"
+                      className="w-full"
+                      icon={<UserCheck className="w-4 h-4" />}
+                      onClick={() => navigate('/student/mark-attendance')}
+                    >
+                      {liveSess
+                        ? `Mark Attendance (${liveSess.subjectId?.code || liveSess.section})`
+                        : 'Mark Attendance'}
+                    </PrimaryButton>
+                  </div>
+                )}
               </GlassCard>
             )
           })}

@@ -181,17 +181,21 @@ export function FacultyLiveSessionPage() {
     setGpsNotice(null)
     setLiveGpsCaptured(false)
     const now = Date.now()
+    const defaultSlot = timetableSlots[0]
+    const defaultSubId = defaultSlot?.subject?._id || defaultSlot?.subject || subjects[0]?._id || subjects[0]?.id || ''
+    const defaultRoomId = defaultSlot?.classroom?._id || defaultSlot?.classroom || ''
+    const defaultRoom = classrooms.find((c) => (c._id || c.id) === defaultRoomId)
     setCreateForm({
-      subjectId: '',
-      classroomId: '',
+      subjectId: defaultSubId,
+      classroomId: defaultRoomId,
       timetableEntryId: '',
-      section: '',
+      section: defaultSlot?.section || 'CS-5A',
       startTime: toLocalDateTimeInput(now - 60000),
       endTime: toLocalDateTimeInput(now + 50 * 60000),
       lateWindowMinutes: '10',
-      geofenceRadius: '40',
-      latitude: String(config.defaultCampusLatitude),
-      longitude: String(config.defaultCampusLongitude),
+      geofenceRadius: defaultRoom ? String(Math.min(40, Number(defaultRoom.geofenceRadius || 40))) : '40',
+      latitude: String(defaultRoom?.latitude ?? config.defaultCampusLatitude),
+      longitude: String(defaultRoom?.longitude ?? config.defaultCampusLongitude),
       qrRotationInterval: '45',
       geofenceEnabled: true,
       qrEnabled: true,
@@ -573,13 +577,13 @@ export function FacultyLiveSessionPage() {
                 setCreateForm((p) => ({
                   ...p,
                   subjectId: subId,
-                  classroomId: p.classroomId || slotRoomId,
-                  section: p.section || matchSlot?.section || 'CS-5A',
+                  classroomId: slotRoomId || p.classroomId,
+                  section: matchSlot?.section || p.section || 'CS-5A',
                   geofenceRadius: slotRoom
                     ? String(Math.min(40, Number(slotRoom.geofenceRadius || 40)))
                     : p.geofenceRadius,
-                  latitude: slotRoom?.latitude ? String(slotRoom.latitude) : p.latitude,
-                  longitude: slotRoom?.longitude ? String(slotRoom.longitude) : p.longitude,
+                  latitude: liveGpsCaptured ? p.latitude : (slotRoom?.latitude ? String(slotRoom.latitude) : p.latitude),
+                  longitude: liveGpsCaptured ? p.longitude : (slotRoom?.longitude ? String(slotRoom.longitude) : p.longitude),
                 }))
               }}
               options={subjects.map((s) => ({ value: s._id || s.id, label: `${s.code} • ${s.name}` }))}
