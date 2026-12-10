@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
-import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
+import { render, screen, waitFor, fireEvent, cleanup } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
 vi.mock('recharts', async () => {
@@ -22,6 +22,7 @@ import { AuthProvider } from '../modules/auth/AuthContext'
 import { NotificationProvider } from '../modules/notifications/NotificationContext'
 import { SystemConfigProvider } from '../modules/system/SystemConfigContext'
 import { TopBar } from '../shared/ui/TopBar'
+import { FaceVerificationCard } from '../shared/attendance/FaceVerificationCard'
 import {
   resolveApiOrigin,
   universityApi,
@@ -41,11 +42,42 @@ beforeAll(() => {
       disconnect() {}
     } as any
   }
+  if (!window.localStorage || typeof window.localStorage.removeItem !== 'function') {
+    const store = new Map<string, string>()
+    const memoryStorage: Storage = {
+      get length() {
+        return store.size
+      },
+      clear() {
+        store.clear()
+      },
+      getItem(key: string) {
+        return store.has(key) ? store.get(key)! : null
+      },
+      key(index: number) {
+        return Array.from(store.keys())[index] ?? null
+      },
+      removeItem(key: string) {
+        store.delete(key)
+      },
+      setItem(key: string, value: string) {
+        store.set(key, String(value))
+      },
+    }
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      value: memoryStorage,
+    })
+  }
 })
 
 describe('UniS Phase 7 UI Integration & Reliability Tests', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
+  })
+
+  afterEach(() => {
+    cleanup()
   })
 
   it('AdminDashboard renders live backend KPIs and seed indicator instead of hardcoded Phase 1 static numbers', async () => {
@@ -241,7 +273,7 @@ describe('UniS Phase 7 UI Integration & Reliability Tests', () => {
     expect(screen.getByAltText(/UniS/i).getAttribute('src')).toBe('/unis-logo.png')
     expect(screen.queryByText(/Demo Quick Sign-in/i)).toBeNull()
     expect(screen.queryByText(/17-Step Demo Guide/i)).toBeNull()
-    expect(screen.getByPlaceholderText('Enter university Email or ERP ID')).toBeTruthy()
+    expect(screen.getByPlaceholderText('Enter email, ERP ID, or full name')).toBeTruthy()
 
     const selectorBtn = await screen.findByRole('button', { name: /Select University/i })
     fireEvent.click(selectorBtn)
@@ -257,6 +289,10 @@ describe('UniS Phase 7 UI Integration & Reliability Tests', () => {
 
   it('StudentMarkAttendancePage scans Faculty QR payload, resolves session, and marks attendance Present', async () => {
     vi.spyOn(attendanceApi, 'listSessions').mockResolvedValue({ success: true, data: [] })
+    vi.spyOn(attendanceApi, 'getFaceStatus').mockResolvedValue({
+      success: true,
+      data: { enrolled: false },
+    })
     const verifySpy = vi.spyOn(attendanceApi, 'verifyQR').mockResolvedValue({
       success: true,
       data: {
@@ -298,7 +334,7 @@ describe('UniS Phase 7 UI Integration & Reliability Tests', () => {
       </MemoryRouter>
     )
 
-    const toggleManualBtn = await screen.findByRole('button', { name: /paste Faculty QR token/i })
+    const toggleManualBtn = await screen.findByRole('button', { name: /Enter QR Token/i })
     expect(screen.queryByRole('button', { name: /Scan QR Image/i })).toBeNull()
     expect(document.querySelector('input[type="file"]')).toBeNull()
     const videoEl = document.querySelector('video')
@@ -377,5 +413,114 @@ describe('UniS Phase 7 UI Integration & Reliability Tests', () => {
     expect(screen.queryByText('Role:')).toBeNull()
     expect(screen.getByText('Test Student')).toBeTruthy()
     expect(screen.getByRole('button', { name: /Notifications/i })).toBeTruthy()
+  })
+
+  it('FaceVerificationCard automatically detects face and verifies without pressing a manual capture button', async () => {
+    vi.spyOn(attendanceApi, 'getFaceStatus').mockResolvedValue({
+      success: true,
+      data: {
+        enrolled: true,
+        enrolledAt: new Date().toISOString(),
+        descriptorDimensions: 64,
+        hasSnapshot: false,
+        snapshot: '',
+        lockedForStudent: true,
+      },
+    })
+    const verifySpy = vi.spyOn(attendanceApi, 'verifyFace').mockResolvedValue({
+      success: true,
+      data: {
+        verified: true,
+        facePassToken: 'auto-face-token-123',
+        confidenceScore: 96,
+        autoEnrolled: false,
+      },
+    })
+    const onVerifiedSpy = vi.fn()
+
+    const stopTrackSpy = vi.fn()
+    const origMediaDevices = navigator.mediaDevices
+    const origGetContext = HTMLCanvasElement.prototype.getContext
+    const origToDataUrl = HTMLCanvasElement.prototype.toDataURL
+    const origPlay = HTMLMediaElement.prototype.play
+    const readyDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'readyState')
+    const widthDesc = Object.getOwnPropertyDescriptor(HTMLVideoElement.prototype, 'videoWidth')
+    const heightDesc = Object.getOwnPropertyDescriptor(HTMLVideoElement.prototype, 'videoHeight')
+
+    let frameCounter = 0
+    try {
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: {
+          getUserMedia: vi.fn().mockResolvedValue({
+            getTracks: () => [{ stop: stopTrackSpy }],
+          }),
+        },
+      })
+      Object.defineProperty(HTMLMediaElement.prototype, 'readyState', { configurable: true, get: () => 4 })
+      Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', { configurable: true, get: () => 640 })
+      Object.defineProperty(HTMLVideoElement.prototype, 'videoHeight', { configurable: true, get: () => 480 })
+      HTMLMediaElement.prototype.play = vi.fn().mockResolvedValue(undefined)
+      HTMLCanvasElement.prototype.toDataURL = vi.fn().mockReturnValue('data:image/jpeg;base64,ZmFrZQ==')
+      HTMLCanvasElement.prototype.getContext = vi.fn().mockImplementation(() => ({
+        drawImage: vi.fn(),
+        getImageData: (_sx: number, _sy: number, sw: number, sh: number) => {
+          frameCounter += 1
+          const data = new Uint8ClampedArray(sw * sh * 4)
+          for (let y = 0; y < sh; y++) {
+            for (let x = 0; x < sw; x++) {
+              const p = (y * sw + x) * 4
+              // Textured skin-toned portrait pattern with alternating facial feature bands & slight live delta
+              const band = (y + x) % 4 === 0 ? 40 : 0
+              const delta = (frameCounter % 3) * 4
+              data[p] = 190 - band + delta
+              data[p + 1] = 142 - band + delta
+              data[p + 2] = 118 - band
+              data[p + 3] = 255
+            }
+          }
+          return { data } as ImageData
+        },
+      })) as any
+
+      render(
+        <FaceVerificationCard
+          sessionId="sess-face-auto"
+          required
+          verifiedResult={null}
+          onVerified={onVerifiedSpy}
+        />
+      )
+
+      const startBtn = await screen.findByRole('button', { name: /Verify Live Face/i })
+      fireEvent.click(startBtn)
+
+      // No manual capture / okay button should appear while auto-detect runs
+      expect(screen.queryByRole('button', { name: /Capture & Verify Match/i })).toBeNull()
+      expect(screen.queryByRole('button', { name: /Register & Verify Face/i })).toBeNull()
+
+      await waitFor(
+        () => {
+          expect(verifySpy).toHaveBeenCalledTimes(1)
+          expect(onVerifiedSpy).toHaveBeenCalledWith({
+            facePassToken: 'auto-face-token-123',
+            confidenceScore: 96,
+            autoEnrolled: false,
+          })
+          expect(stopTrackSpy).toHaveBeenCalled()
+        },
+        { timeout: 4000 }
+      )
+    } finally {
+      if (origMediaDevices) {
+        Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: origMediaDevices })
+      }
+      HTMLCanvasElement.prototype.getContext = origGetContext
+      HTMLCanvasElement.prototype.toDataURL = origToDataUrl
+      HTMLMediaElement.prototype.play = origPlay
+      if (readyDesc) Object.defineProperty(HTMLMediaElement.prototype, 'readyState', readyDesc)
+      if (widthDesc) Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', widthDesc)
+      if (heightDesc) Object.defineProperty(HTMLVideoElement.prototype, 'videoHeight', heightDesc)
+    }
   })
 })

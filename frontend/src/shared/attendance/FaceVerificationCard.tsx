@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, useCallback } from 'react'
 import {
   Camera,
   CheckCircle2,
+  Loader2,
   Lock,
+  RefreshCw,
   ScanFace,
   ShieldAlert,
   ShieldCheck,
@@ -10,7 +12,7 @@ import {
 } from 'lucide-react'
 import { PrimaryButton, SecondaryButton } from '../ui/Buttons'
 import { attendanceApi } from '../../services/api'
-import { useAuth } from '../../modules/auth/AuthContext'
+import { useOptionalAuth } from '../../modules/auth/AuthContext'
 
 export interface FaceVerifyResult {
   facePassToken: string
@@ -32,7 +34,14 @@ interface ExtractedFace {
   faceDetected: boolean
   snapshot: string
   reason?: string
+  issue?: 'dark' | 'no_face'
 }
+
+type ScanPhase = 'warming' | 'scanning' | 'dark' | 'no_face' | 'locking' | 'verifying' | 'paused'
+
+const REQUIRED_STEADY_ENROLL_HITS = 3
+const REQUIRED_STEADY_VERIFY_HITS = 2
+const MAX_AUTO_VERIFY_FAILURES = 3
 
 function clamp(n: number, min: number, max: number) {
   return Math.max(min, Math.min(max, n))
@@ -80,32 +89,75 @@ function sampleFrameStats(ctx: CanvasRenderingContext2D, w: number, h: number) {
   const data = frame.data
   let sumLum = 0
   let sumSqLum = 0
-  let skinCount = 0
+  let ovalPixels = 0
+  let ovalSkinCount = 0
+  let leftEdgeCount = 0
+  let rightEdgeCount = 0
+  let sampledHalfCells = 0
   const totalPixels = w * h
 
-  for (let i = 0; i < data.length; i += 4) {
-    const r = data[i]
-    const g = data[i + 1]
-    const b = data[i + 2]
-    const lum = 0.299 * r + 0.587 * g + 0.114 * b
-    sumLum += lum
-    sumSqLum += lum * lum
+  const lums = new Float32Array(totalPixels)
 
-    // Broad RGB skin-luminance heuristic across varied lighting & skin tones
-    const maxC = Math.max(r, g, b)
-    const minC = Math.min(r, g, b)
-    if (r > 65 && g > 35 && b > 20 && r >= g && maxC - minC > 8 && lum > 30) {
-      skinCount++
+  for (let y = 0; y < h; y++) {
+    const dy = (y - h / 2) / (h * 0.46)
+    for (let x = 0; x < w; x++) {
+      const idx = y * w + x
+      const p = idx * 4
+      const r = data[p]
+      const g = data[p + 1]
+      const b = data[p + 2]
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b
+      lums[idx] = lum
+      sumLum += lum
+      sumSqLum += lum * lum
+
+      const dx = (x - w / 2) / (w * 0.42)
+      if (dx * dx + dy * dy <= 1) {
+        ovalPixels++
+        const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b
+        const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b
+        if (lum > 28 && cb >= 72 && cb <= 135 && cr >= 129 && cr <= 185 && cr - cb >= 2) {
+          ovalSkinCount++
+        }
+      }
+    }
+  }
+
+  // Evaluate facial feature gradient density across left/right halves inside the core box
+  const yStart = Math.max(2, Math.round(h * 0.16))
+  const yEnd = Math.min(h - 3, Math.round(h * 0.84))
+  const xStart = Math.max(2, Math.round(w * 0.16))
+  const xEnd = Math.min(w - 3, Math.round(w * 0.84))
+  const midX = w / 2
+
+  for (let y = yStart; y <= yEnd; y += 2) {
+    for (let x = xStart; x <= xEnd; x += 2) {
+      const c = lums[y * w + x]
+      const gx = Math.abs(c - lums[y * w + (x + 2)])
+      const gy = Math.abs(c - lums[(y + 2) * w + x])
+      const isLeft = x < midX
+      if (isLeft) sampledHalfCells++
+      if (gx + gy >= 14) {
+        if (isLeft) leftEdgeCount++
+        else rightEdgeCount++
+      }
     }
   }
 
   const meanLum = sumLum / totalPixels
   const variance = Math.max(0, sumSqLum / totalPixels - meanLum * meanLum)
+  const halfDenom = Math.max(1, sampledHalfCells)
+  const leftEdgeRatio = leftEdgeCount / halfDenom
+  const rightEdgeRatio = rightEdgeCount / halfDenom
+
   return {
     data,
     meanLum,
     stdDev: Math.sqrt(variance),
-    skinRatio: skinCount / totalPixels,
+    ovalSkinRatio: ovalPixels > 0 ? ovalSkinCount / ovalPixels : 0,
+    edgeRatio: (leftEdgeRatio + rightEdgeRatio) / 2,
+    leftEdgeRatio,
+    rightEdgeRatio,
   }
 }
 
@@ -119,23 +171,37 @@ export async function analyzeFaceFromVideo(video: HTMLVideoElement): Promise<Ext
   const fullCtx = fullCanvas.getContext('2d')!
   fullCtx.drawImage(video, 0, 0, vw, vh)
 
-  // Default centered portrait ROI (46% width x 60% height)
+  // Default centered portrait ROI adapted for landscape or portrait cameras
+  const portrait = vw < vh
   let box = {
-    x: Math.round(vw * 0.27),
+    x: Math.round(vw * (portrait ? 0.22 : 0.27)),
     y: Math.round(vh * 0.18),
-    w: Math.round(vw * 0.46),
+    w: Math.round(vw * (portrait ? 0.56 : 0.46)),
     h: Math.round(vh * 0.6),
   }
   let nativeDetected = false
 
-  // Use Chromium native FaceDetector API when supported
+  // Use Chromium native FaceDetector API when supported (prefer largest prominent face)
   const NativeFaceDetector = (window as any).FaceDetector
   if (typeof NativeFaceDetector === 'function') {
     try {
-      const detector = new NativeFaceDetector({ fastMode: true, maxDetectedFaces: 2 })
+      const detector = new NativeFaceDetector({ fastMode: true, maxDetectedFaces: 3 })
       const faces = await detector.detect(fullCanvas)
-      if (Array.isArray(faces) && faces.length > 0 && faces[0].boundingBox) {
-        const bb = faces[0].boundingBox
+      const validFaces = Array.isArray(faces)
+        ? faces
+            .filter(
+              (f: any) =>
+                f?.boundingBox &&
+                f.boundingBox.width >= vw * 0.14 &&
+                f.boundingBox.height >= vh * 0.14
+            )
+            .sort(
+              (a: any, b: any) =>
+                b.boundingBox.width * b.boundingBox.height - a.boundingBox.width * a.boundingBox.height
+            )
+        : []
+      if (validFaces.length > 0) {
+        const bb = validFaces[0].boundingBox
         box = {
           x: clamp(Math.round(bb.x), 0, vw - 32),
           y: clamp(Math.round(bb.y), 0, vh - 32),
@@ -145,7 +211,7 @@ export async function analyzeFaceFromVideo(video: HTMLVideoElement): Promise<Ext
         nativeDetected = true
       }
     } catch {
-      // Fall back cleanly to ROI + pixel analysis
+      // Fall back cleanly to ROI + structural skin/edge analysis
     }
   }
 
@@ -205,18 +271,27 @@ export async function analyzeFaceFromVideo(video: HTMLVideoElement): Promise<Ext
       livenessPassed: false,
       faceDetected: false,
       snapshot,
+      issue: 'dark',
       reason: 'Camera view is too dark or covered. Improve lighting and uncover the lens.',
     }
   }
 
-  const faceLikely = nativeDetected || (firstStats.skinRatio >= 0.12 && firstStats.stdDev >= 16)
+  const faceLikely =
+    nativeDetected ||
+    (firstStats.ovalSkinRatio >= 0.14 &&
+      firstStats.stdDev >= 14 &&
+      firstStats.edgeRatio >= 0.07 &&
+      firstStats.leftEdgeRatio >= 0.03 &&
+      firstStats.rightEdgeRatio >= 0.03)
+
   if (!faceLikely) {
     return {
       descriptor: centeredVec,
       livenessPassed: false,
       faceDetected: false,
       snapshot,
-      reason: 'No clear face detected in the center guide. Position your face squarely inside the frame.',
+      issue: 'no_face',
+      reason: 'Align your face inside the oval guide.',
     }
   }
 
@@ -238,13 +313,16 @@ export function FaceVerificationCard({
   onVerified,
   onReset,
 }: FaceVerificationCardProps) {
-  const { user } = useAuth()
-  const uid = user?.id || user?._id || ''
+  const auth = useOptionalAuth()
+  const uid = auth?.user?.id || auth?.user?._id || ''
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
+  const scanSessionRef = useRef(0)
 
   const [cameraActive, setCameraActive] = useState(false)
-  const [isBusy, setIsBusy] = useState(false)
+  const [scanPhase, setScanPhase] = useState<ScanPhase>('warming')
+  const [steadyHits, setSteadyHits] = useState(0)
+  const [scanEpoch, setScanEpoch] = useState(0)
   const [statusLoading, setStatusLoading] = useState(true)
   const [statusError, setStatusError] = useState<string | null>(null)
   const [enrolledInfo, setEnrolledInfo] = useState<{
@@ -256,7 +334,17 @@ export function FaceVerificationCard({
   })
   const [previewSnap, setPreviewSnap] = useState<string | null>(null)
 
+  const onVerifiedRef = useRef(onVerified)
+  onVerifiedRef.current = onVerified
+  const enrolledRef = useRef(enrolledInfo.enrolled)
+  enrolledRef.current = enrolledInfo.enrolled
+  const uidRef = useRef(uid)
+  uidRef.current = uid
+  const sessionIdRef = useRef(sessionId)
+  sessionIdRef.current = sessionId
+
   const stopCamera = useCallback(() => {
+    scanSessionRef.current += 1
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop())
       streamRef.current = null
@@ -265,6 +353,8 @@ export function FaceVerificationCard({
       videoRef.current.srcObject = null
     }
     setCameraActive(false)
+    setScanPhase('warming')
+    setSteadyHits(0)
   }, [])
 
   useEffect(() => {
@@ -361,10 +451,13 @@ export function FaceVerificationCard({
         audio: false,
       })
       streamRef.current = stream
+      scanSessionRef.current += 1
+      setScanPhase('warming')
+      setSteadyHits(0)
       setCameraActive(true)
       requestAnimationFrame(() => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream
+        if (videoRef.current && streamRef.current) {
+          videoRef.current.srcObject = streamRef.current
           videoRef.current.play().catch(() => {})
         }
       })
@@ -373,55 +466,145 @@ export function FaceVerificationCard({
     }
   }
 
-  const runCaptureAction = async () => {
-    if (!videoRef.current || !cameraActive) {
-      await startCamera()
-      return
-    }
-    setIsBusy(true)
-    setStatusError(null)
-    try {
-      const analyzed = await analyzeFaceFromVideo(videoRef.current)
-      setPreviewSnap(analyzed.snapshot)
-      if (!analyzed.faceDetected) {
-        setStatusError(analyzed.reason || 'Face alignment check failed.')
-        return
+  useEffect(() => {
+    if (!cameraActive) return
+
+    let cancelled = false
+    const mySession = scanSessionRef.current
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+    const runAutoScan = async () => {
+      if (videoRef.current && streamRef.current && videoRef.current.srcObject !== streamRef.current) {
+        videoRef.current.srcObject = streamRef.current
+        videoRef.current.play().catch(() => {})
       }
 
-      const vRes = await attendanceApi.verifyFace({
-        sessionId,
-        descriptor: analyzed.descriptor,
-        livenessPassed: analyzed.livenessPassed,
-        snapshot: analyzed.snapshot,
-      })
-      if (vRes.success && vRes.data?.verified) {
-        const enrolledAtNow = new Date().toISOString()
-        if (vRes.data.autoEnrolled || !enrolledInfo.enrolled) {
-          writeLocalFaceSync(uid, {
-            descriptor: analyzed.descriptor,
-            snapshot: analyzed.snapshot,
-            enrolledAt: enrolledAtNow,
-          })
+      // Wait until live video stream produces decoded frames
+      while (!cancelled && scanSessionRef.current === mySession) {
+        const v = videoRef.current
+        if (v && v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0) {
+          break
         }
-        setEnrolledInfo((prev) => ({
-          enrolled: true,
-          enrolledAt: prev.enrolledAt || enrolledAtNow,
-          snapshot: prev.snapshot || analyzed.snapshot,
-        }))
-        onVerified({
-          facePassToken: vRes.data.facePassToken,
-          confidenceScore: vRes.data.confidenceScore,
-          autoEnrolled: vRes.data.autoEnrolled,
-        })
-        stopCamera()
+        await wait(100)
       }
-    } catch (err: any) {
-      const msg = err.response?.data?.message || 'Face verification failed. Please retry in good lighting.'
-      setStatusError(msg)
-    } finally {
-      setIsBusy(false)
+      if (cancelled || scanSessionRef.current !== mySession) return
+
+      // Brief warm-up for webcam auto-exposure before sampling faces
+      await wait(350)
+      if (cancelled || scanSessionRef.current !== mySession) return
+
+      setScanPhase('scanning')
+      let hits = 0
+      let serverFailures = 0
+
+      while (!cancelled && scanSessionRef.current === mySession) {
+        const videoEl = videoRef.current
+        if (!videoEl || videoEl.readyState < 2 || videoEl.videoWidth === 0) {
+          await wait(150)
+          continue
+        }
+
+        const analyzed = await analyzeFaceFromVideo(videoEl)
+        if (cancelled || scanSessionRef.current !== mySession) return
+
+        if (!analyzed.faceDetected) {
+          hits = 0
+          setSteadyHits(0)
+          setScanPhase(analyzed.issue === 'dark' ? 'dark' : 'no_face')
+          await wait(260)
+          continue
+        }
+
+        hits += 1
+        const requiredHits = enrolledRef.current
+          ? REQUIRED_STEADY_VERIFY_HITS
+          : REQUIRED_STEADY_ENROLL_HITS
+        setSteadyHits(hits)
+
+        if (hits < requiredHits) {
+          setScanPhase('locking')
+          await wait(220)
+          continue
+        }
+
+        setScanPhase('verifying')
+        setStatusError(null)
+        setPreviewSnap(analyzed.snapshot)
+
+        try {
+          const vRes = await attendanceApi.verifyFace({
+            sessionId: sessionIdRef.current,
+            descriptor: analyzed.descriptor,
+            livenessPassed: analyzed.livenessPassed,
+            snapshot: analyzed.snapshot,
+          })
+          if (cancelled || scanSessionRef.current !== mySession) return
+
+          if (vRes.success && vRes.data?.verified) {
+            const enrolledAtNow = new Date().toISOString()
+            const currentUid = uidRef.current
+            if (vRes.data.autoEnrolled || !enrolledRef.current) {
+              writeLocalFaceSync(currentUid, {
+                descriptor: analyzed.descriptor,
+                snapshot: analyzed.snapshot,
+                enrolledAt: enrolledAtNow,
+              })
+            }
+            setEnrolledInfo((prev) => ({
+              enrolled: true,
+              enrolledAt: prev.enrolledAt || enrolledAtNow,
+              snapshot: prev.snapshot || analyzed.snapshot,
+            }))
+            onVerifiedRef.current({
+              facePassToken: vRes.data.facePassToken,
+              confidenceScore: vRes.data.confidenceScore,
+              autoEnrolled: vRes.data.autoEnrolled,
+            })
+            stopCamera()
+            return
+          }
+        } catch (err: any) {
+          if (cancelled || scanSessionRef.current !== mySession) return
+          serverFailures += 1
+          hits = 0
+          setSteadyHits(0)
+          const msg =
+            err.response?.data?.message || 'Face verification failed. Adjust lighting and hold steady.'
+          setStatusError(msg)
+
+          if (serverFailures >= MAX_AUTO_VERIFY_FAILURES) {
+            setScanPhase('paused')
+            return
+          }
+          setScanPhase('scanning')
+          await wait(2000)
+          continue
+        }
+
+        hits = 0
+        setSteadyHits(0)
+        setScanPhase('scanning')
+        await wait(600)
+      }
     }
+
+    runAutoScan()
+    return () => {
+      cancelled = true
+    }
+  }, [cameraActive, scanEpoch, stopCamera])
+
+  const retryAutoScan = () => {
+    setStatusError(null)
+    setSteadyHits(0)
+    setScanPhase('scanning')
+    scanSessionRef.current += 1
+    setScanEpoch((e) => e + 1)
   }
+
+  const requiredHits = enrolledInfo.enrolled
+    ? REQUIRED_STEADY_VERIFY_HITS
+    : REQUIRED_STEADY_ENROLL_HITS
 
   return (
     <div className="space-y-3">
@@ -487,11 +670,38 @@ export function FaceVerificationCard({
             />
             {/* Oval Biometric Alignment Guide */}
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <div className="w-40 h-52 rounded-full border-2 border-dashed border-emerald-400/90 shadow-[0_0_0_9999px_rgba(2,6,23,0.38)]" />
+              <div
+                className={`w-40 h-52 rounded-full border-2 transition-all duration-200 shadow-[0_0_0_9999px_rgba(2,6,23,0.38)] ${
+                  scanPhase === 'locking' || scanPhase === 'verifying'
+                    ? 'border-emerald-400 scale-[1.03]'
+                    : scanPhase === 'dark' || scanPhase === 'paused'
+                    ? 'border-amber-400 border-dashed'
+                    : 'border-sky-300/90 border-dashed'
+                }`}
+              />
             </div>
-            <div className="pointer-events-none absolute bottom-2.5 inset-x-0 text-center">
-              <span className="px-2.5 py-1 rounded-full bg-slate-900/80 text-[10px] font-semibold text-emerald-200 border border-emerald-400/30">
-                Center your face inside the oval guide
+            <div className="pointer-events-none absolute bottom-2.5 inset-x-0 flex justify-center">
+              <span
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-900/85 text-[10px] font-semibold border ${
+                  scanPhase === 'locking' || scanPhase === 'verifying'
+                    ? 'text-emerald-200 border-emerald-400/40'
+                    : scanPhase === 'dark' || scanPhase === 'paused'
+                    ? 'text-amber-200 border-amber-400/40'
+                    : 'text-sky-100 border-sky-400/30'
+                }`}
+              >
+                {scanPhase === 'verifying' && <Loader2 className="w-3 h-3 animate-spin" />}
+                {scanPhase === 'warming'
+                  ? 'Starting auto face scan...'
+                  : scanPhase === 'dark'
+                  ? 'Low light — brighten view'
+                  : scanPhase === 'locking'
+                  ? `Face detected — hold steady (${steadyHits}/${requiredHits})`
+                  : scanPhase === 'verifying'
+                  ? 'Verifying Face ID...'
+                  : scanPhase === 'paused'
+                  ? 'Auto-scan paused'
+                  : 'Scanning for face...'}
               </span>
             </div>
           </>
@@ -559,20 +769,21 @@ export function FaceVerificationCard({
               {verifiedResult
                 ? 'Re-verify Face'
                 : enrolledInfo.enrolled
-                ? 'Verify Live Face Match'
-                : 'Start Face Camera (1-Time Setup)'}
+                ? 'Verify Live Face'
+                : 'Start Face Camera'}
             </PrimaryButton>
           ) : (
             <>
-              <PrimaryButton
-                type="button"
-                size="sm"
-                isLoading={isBusy}
-                onClick={runCaptureAction}
-                icon={<ScanFace className="w-4 h-4" />}
-              >
-                {enrolledInfo.enrolled ? 'Capture & Verify Match' : 'Register & Verify Face (1-Time)'}
-              </PrimaryButton>
+              {scanPhase === 'paused' && (
+                <PrimaryButton
+                  type="button"
+                  size="sm"
+                  onClick={retryAutoScan}
+                  icon={<RefreshCw className="w-4 h-4" />}
+                >
+                  Retry Auto-Scan
+                </PrimaryButton>
+              )}
               <SecondaryButton type="button" size="sm" onClick={stopCamera}>
                 Stop Camera
               </SecondaryButton>
