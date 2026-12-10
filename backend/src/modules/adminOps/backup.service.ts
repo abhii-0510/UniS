@@ -153,7 +153,8 @@ export const backupService = {
 
     let saved: any = doc
     if (isDbConnected()) {
-      const created = await BackupRecordModel.create(doc)
+      const { _id: _omitId, id: _omitStrId, ...dbDoc } = doc
+      const created = await BackupRecordModel.create(dbDoc)
       saved = created.toJSON()
       saved.id = saved.backupCode
     } else {

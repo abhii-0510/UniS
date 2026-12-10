@@ -5,6 +5,9 @@ import { riskPredictionService } from '../ai/riskPrediction.service'
 import { absenteeismDetectionService } from '../ai/absenteeismDetection.service'
 import { computeClassesRequiredForTarget } from '../ai/forecasting.service'
 import { notificationService } from './notification.service'
+import { NotificationModel } from '../../models/Notification.model'
+import { isDbConnected } from '../../config/db'
+import { phase5Store } from './notification.store'
 
 const TODAY_STAMP = () => new Date().toISOString().slice(0, 10)
 
@@ -26,11 +29,7 @@ export const smartReminderService = {
 
     let sentCount = 0
     let skippedDuplicates = 0
-
-    const track = (out: any) => {
-      if (out?.notification) sentCount++
-      else if (out?.skippedDuplicate) skippedDuplicates++
-    }
+    const pending: Array<Parameters<typeof notificationService.createAndDispatch>[0]> = []
 
     // 1. Student Low Attendance Warnings & Approach-Threshold Shortage Predictions (Verified Numbers Only)
     for (const stu of riskRes.students) {
@@ -45,7 +44,7 @@ export const smartReminderService = {
         const weakSub = stu.subjectBreakdown.find(
           (s) => s.conductedClasses > 0 && (s.attendancePercentage ?? 100) < thresholds.requiredPercentage
         )
-        const out = await notificationService.createAndDispatch({
+        pending.push({
           recipientId: stu.studentId,
           title: `Low Attendance Warning (${stu.currentAttendance}%)`,
           message: `Your verified attendance (${stu.attendedClasses}/${stu.conductedClasses} classes = ${stu.currentAttendance}%) is below the ${thresholds.requiredPercentage}% university requirement${weakSub ? ` (notably ${weakSub.subjectName} at ${weakSub.attendancePercentage}%)` : ''}. Attend the next ${req.classesNeeded} consecutive class(es) to recover.`,
@@ -56,13 +55,12 @@ export const smartReminderService = {
           actionUrl: '/student/analytics',
           dedupeKey: `smart:low_att:${stu.studentId}:${dayKey}`,
         })
-        track(out)
       } else if (
         stu.riskCategory === 'MODERATE' ||
         stu.riskCategory === 'HIGH' ||
         (stu.predictedAttendance !== null && stu.predictedAttendance < thresholds.requiredPercentage)
       ) {
-        const out = await notificationService.createAndDispatch({
+        pending.push({
           recipientId: stu.studentId,
           title: `AI Attendance Shortage Projection (${stu.predictedAttendance}%)`,
           message: `AI Baseline Forecaster estimates your semester turnout may dip toward ${stu.predictedAttendance}% (current: ${stu.currentAttendance}%). Factor: ${stu.contributingFactors[0] || 'Narrow buffer above 75%'}.`,
@@ -72,14 +70,13 @@ export const smartReminderService = {
           actionUrl: '/student/analytics',
           dedupeKey: `smart:shortage_proj:${stu.studentId}:${dayKey}`,
         })
-        track(out)
       }
     }
 
     // 2. Repeated Absenteeism Pattern Student Notifications (Non-disciplinary observation)
     for (const pat of patRes.patterns) {
       if (pat.patternType === 'CONSECUTIVE_ABSENCES') {
-        const out = await notificationService.createAndDispatch({
+        pending.push({
           recipientId: pat.studentId,
           title: `Attendance Continuity Reminder`,
           message: `System observation: ${pat.detectedPattern} (${pat.frequency}) recorded over ${pat.timePeriod}. Please review your timetable and contact your course faculty if support is needed.`,
@@ -89,7 +86,6 @@ export const smartReminderService = {
           actionUrl: '/student/history',
           dedupeKey: `smart:pattern_consec:${pat.studentId}:${dayKey}`,
         })
-        track(out)
       }
     }
 
@@ -104,7 +100,7 @@ export const smartReminderService = {
         const facId = refId(subMeta?.assignedFaculty)
         if (!facId) continue
 
-        const out = await notificationService.createAndDispatch({
+        pending.push({
           recipientId: facId,
           title: `Student Attendance Shortage Alert: ${sub.code}`,
           message: `${sub.atRiskStudents} student(s) in ${sub.code} (${sub.name}) are below the ${thresholds.requiredPercentage}% requirement (subject avg: ${sub.averageAttendance}%).`,
@@ -114,7 +110,6 @@ export const smartReminderService = {
           actionUrl: '/faculty/analytics',
           dedupeKey: `smart:fac_sub_shortage:${facId}:${sub.subjectId}:${dayKey}`,
         })
-        track(out)
       }
     }
 
@@ -128,7 +123,7 @@ export const smartReminderService = {
         const subMeta = subMap.get(refId(sess.subjectId))
         const sessId = refId(sess)
 
-        const outFac = await notificationService.createAndDispatch({
+        pending.push({
           recipientId: facId,
           title: `Attendance Session Reminder: ${subMeta?.code || sess.sessionCode}`,
           message: `Your scheduled attendance session ${sess.sessionCode} (${sess.section}) is ready to open.`,
@@ -138,7 +133,6 @@ export const smartReminderService = {
           actionUrl: '/faculty/live-session',
           dedupeKey: `smart:sess_fac:${facId}:${sessId}:${dayKey}`,
         })
-        track(outFac)
 
         // Remind actively enrolled students in that section
         const enrollments = await academicService.listEnrollments({
@@ -149,7 +143,7 @@ export const smartReminderService = {
         })
         for (const enr of enrollments) {
           const sid = refId(enr.student)
-          const outStu = await notificationService.createAndDispatch({
+          pending.push({
             recipientId: sid,
             title: `Upcoming Class Session: ${subMeta?.name || sess.section}`,
             message: `${subMeta?.code || ''} (${sess.section}) session ${sess.sessionCode} is scheduled/active. Prepare your browser GPS & QR check-in.`,
@@ -159,8 +153,42 @@ export const smartReminderService = {
             actionUrl: '/student/mark-attendance',
             dedupeKey: `smart:sess_stu:${sid}:${sessId}:${dayKey}`,
           })
-          track(outStu)
         }
+      }
+    }
+
+    // Pre-filter already-dispatched notifications in one query so repeated runs cost zero per-student roundtrips
+    const dedupeKeys = pending.map((p) => p.dedupeKey).filter((k): k is string => Boolean(k))
+    const existingKeySet = new Set<string>()
+    if (dedupeKeys.length > 0) {
+      if (isDbConnected()) {
+        const existingDocs = await NotificationModel.find({ dedupeKey: { $in: dedupeKeys } })
+          .select('recipientId dedupeKey')
+          .lean()
+        for (const d of existingDocs) {
+          if (d.dedupeKey) existingKeySet.add(`${String(d.recipientId)}|${d.dedupeKey}`)
+        }
+      } else {
+        for (const n of phase5Store.notifications) {
+          if (n.dedupeKey) existingKeySet.add(`${String(n.recipientId)}|${n.dedupeKey}`)
+        }
+      }
+    }
+
+    const toDispatch = pending.filter((p) => {
+      if (p.dedupeKey && existingKeySet.has(`${String(p.recipientId)}|${p.dedupeKey}`)) {
+        skippedDuplicates++
+        return false
+      }
+      return true
+    })
+
+    for (let i = 0; i < toDispatch.length; i += 10) {
+      const chunk = toDispatch.slice(i, i + 10)
+      const results = await Promise.all(chunk.map((item) => notificationService.createAndDispatch(item)))
+      for (const out of results) {
+        if (out?.notification) sentCount++
+        else if (out?.skippedDuplicate) skippedDuplicates++
       }
     }
 

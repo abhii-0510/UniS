@@ -101,24 +101,25 @@ export const backgroundJobsService = {
   async initJobs() {
     if (isDbConnected()) {
       try {
-        for (const def of DEFAULT_JOBS) {
-          await BackgroundJobModel.findOneAndUpdate(
-            { jobKey: def.jobKey },
-            {
-              $setOnInsert: {
-                ...def,
-                status: 'idle',
-                isLocked: false,
-                attempts: 0,
-                maxRetries: 2,
-                nextRunAt: new Date(Date.now() + def.intervalMs),
+        await Promise.all(
+          DEFAULT_JOBS.map((def) =>
+            BackgroundJobModel.findOneAndUpdate(
+              { jobKey: def.jobKey },
+              {
+                $setOnInsert: {
+                  ...def,
+                  status: 'idle',
+                  attempts: 0,
+                  maxRetries: 2,
+                  nextRunAt: new Date(Date.now() + def.intervalMs),
+                },
+                // Recover stale locks left behind by unexpected restarts
+                $set: { isLocked: false, lockedAt: null },
               },
-              // Recover stale locks left behind by unexpected restarts
-              $set: { isLocked: false, lockedAt: null },
-            },
-            { upsert: true }
+              { upsert: true }
+            )
           )
-        }
+        )
       } catch (_e) {}
     } else {
       for (const j of backgroundJobsStore.jobs) {

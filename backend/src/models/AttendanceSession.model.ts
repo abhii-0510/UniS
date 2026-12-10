@@ -57,7 +57,7 @@ const AttendanceSessionSchema = new Schema<IAttendanceSession>(
     sessionLatitude: { type: Number, default: null },
     sessionLongitude: { type: Number, default: null },
     qrRotationInterval: { type: Number, default: 30, min: 10, max: 300 },
-    maxGpsAccuracyMeters: { type: Number, default: 100, min: 5, max: 500 },
+    maxGpsAccuracyMeters: { type: Number, default: 100, min: 5, max: 5000 },
     maxLocationAgeMs: { type: Number, default: 120000, min: 5000 },
     startedAt: { type: Date, default: null },
     endedAt: { type: Date, default: null },

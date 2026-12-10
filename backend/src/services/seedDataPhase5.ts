@@ -114,7 +114,11 @@ export async function seedPhase5Data(): Promise<void> {
     phase5Store.seeded = true
 
     // Generate authentic initial notifications strictly derived from real AttendanceSession & AI risk state
-    await smartReminderService.runSmartReminders({ userId: adminId, role: 'admin' })
+    if (isDbConnected() && process.env.NODE_ENV !== 'test') {
+      void smartReminderService.runSmartReminders({ userId: adminId, role: 'admin' }).catch(() => {})
+    } else {
+      await smartReminderService.runSmartReminders({ userId: adminId, role: 'admin' })
+    }
   } catch (err: any) {
     console.warn('Phase 5 seed warning:', err?.message)
   }

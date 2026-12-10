@@ -157,7 +157,8 @@ export const guardianService = {
         ).lean()
         saved = upd
       } else {
-        const created = await GuardianStudentLinkModel.create(doc)
+        const { _id: _omitId, id: _omitStrId, ...dbDoc } = doc
+        const created = await GuardianStudentLinkModel.create(dbDoc)
         saved = created.toJSON()
       }
     } else {

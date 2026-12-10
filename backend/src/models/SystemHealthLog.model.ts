@@ -33,7 +33,7 @@ const SystemHealthLogSchema = new Schema<ISystemHealthLog>(
     overallStatus: { type: String, enum: ['healthy', 'degraded', 'down'], default: 'healthy' },
     metrics: { type: Schema.Types.Mixed, required: true },
     recentErrors: { type: Schema.Types.Mixed, default: [] },
-    timestamp: { type: Date, default: Date.now, index: true },
+    timestamp: { type: Date, default: Date.now },
   },
   { timestamps: false }
 )

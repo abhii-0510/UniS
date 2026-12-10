@@ -853,7 +853,8 @@ export const reportingService = {
     cfg.id = cfg._id
 
     if (isDbConnected()) {
-      const created = await ReportConfigurationModel.create(cfg)
+      const { _id: _omitId, id: _omitStrId, ...dbCfg } = cfg
+      const created = await ReportConfigurationModel.create(dbCfg)
       return created.toJSON()
     }
     reportingStore.configs.unshift(cfg)

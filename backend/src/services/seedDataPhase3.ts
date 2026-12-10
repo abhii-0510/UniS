@@ -24,6 +24,11 @@ function pastDateOnWeekday(minDaysAgo: number, targetDay: number, hour = 10): Da
 
 export async function seedPhase3Data(): Promise<void> {
   try {
+    if (isDbConnected()) {
+      const existingSessions = await AttendanceSessionModel.countDocuments()
+      if (existingSessions > 0) return
+    }
+
     const [ananya, vikram, abhinav, priya, sneha, subjects, rooms, programs, semesters, allUsers] = await Promise.all([
       userService.findByEmailOrErpId('faculty@dbuu.ac.in'),
       userService.findByEmailOrErpId('v.joshi@dbuu.ac.in'),
