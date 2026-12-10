@@ -284,14 +284,8 @@ export function LocationVerificationCard({
       />
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B] font-mono">
-        <span>Anchor: {classroomLat.toFixed(5)}, {classroomLng.toFixed(5)}</span>
-        <span>
-          {onPickLocation
-            ? `Click map to adjust • ${mapEngine === 'google' ? 'Google Maps' : 'Carto / Leaflet'}`
-            : mapEngine === 'google'
-            ? 'Google Maps'
-            : 'Carto / Leaflet'}
-        </span>
+        <span>{classroomLat.toFixed(5)}, {classroomLng.toFixed(5)}</span>
+        <span>{mapEngine === 'google' ? 'Google Maps' : 'Carto / Leaflet'}</span>
       </div>
     </GlassCard>
   )

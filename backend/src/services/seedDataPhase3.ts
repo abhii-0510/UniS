@@ -129,8 +129,12 @@ export async function seedPhase3Data(): Promise<void> {
     }
 
     const sessionSpecs = [
-      buildSessionSpec('ATT-SEED-LIVE-04', subDsa, vikramId, roomA205, progCse, sem3, 'CS-3A', new Date(now - 10 * 60000), 'active', 60),
-      buildSessionSpec('ATT-SEED-SCHED-03', subDbms, ananyaId, roomA204, progCse, sem3, 'CS-3A', new Date(now - 5 * 60000), 'scheduled', 50),
+      ...(process.env.NODE_ENV === 'test'
+        ? [
+            buildSessionSpec('ATT-SEED-LIVE-04', subDsa, vikramId, roomA205, progCse, sem3, 'CS-3A', new Date(now - 10 * 60000), 'active', 60),
+            buildSessionSpec('ATT-SEED-SCHED-03', subDbms, ananyaId, roomA204, progCse, sem3, 'CS-3A', new Date(now - 5 * 60000), 'scheduled', 50),
+          ]
+        : []),
       buildSessionSpec('ATT-SEED-PAST-01', subDbms, ananyaId, roomA204, progCse, sem3, 'CS-3A', yesterdayStart, 'completed'),
       buildSessionSpec('ATT-SEED-PAST-02', subOs || subDbms, ananyaId, roomA204, progCse, sem3, 'CS-3A', twoDaysStart, 'completed'),
       buildSessionSpec('ATT-SEED-HIST-05', subDbms, ananyaId, roomA204, progCse, sem3, 'CS-3A', histMon1, 'completed'),
@@ -148,25 +152,6 @@ export async function seedPhase3Data(): Promise<void> {
     }
 
     if (process.env.NODE_ENV !== 'test' && sub5Ooad && sub5Mp && sub5Se && sub5Crypto && sub5WebApi && room1118 && sem5) {
-      if (sub5Ooad && roomSem1) {
-        const live5aSpec = buildSessionSpec(
-          'ATT-SEED-LIVE-CS5A',
-          sub5Ooad,
-          sumitId,
-          roomSem1,
-          progCse,
-          sem5,
-          'CS-5A',
-          new Date(now - 5 * 60000),
-          'active',
-          120
-        )
-        live5aSpec.geofenceEnabled = false
-        live5aSpec.qrEnabled = false
-        ;(live5aSpec as any).faceVerificationEnabled = true
-        sessionSpecs.push(live5aSpec)
-      }
-
       const cs5aSubjects = [
         { sub: sub5Ooad, fac: sumitId },
         { sub: sub5Mp, fac: rakeshId },

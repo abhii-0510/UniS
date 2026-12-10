@@ -436,8 +436,7 @@ export function StudentMarkAttendancePage() {
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
       <PageHeader
-        title="Smart Attendance Check-In"
-        subtitle="Scan your faculty's live classroom QR code or verify GPS proximity for authenticated attendance."
+        title="Mark Attendance"
         actions={
           <div className="flex items-center gap-2">
             <SecondaryButton size="sm" onClick={loadSessions} icon={<RefreshCw className="w-3.5 h-3.5" />}>
@@ -491,17 +490,10 @@ export function StudentMarkAttendancePage() {
       {!selectedSession || flowState === 'no_active_session' ? (
         <div className="space-y-5">
           <GlassCard className="p-5 space-y-4 border-violet-200/80">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold text-[#172033] flex items-center gap-2">
-                  <QrCode className="w-4 h-4 text-violet-600" />
-                  Scan Faculty Classroom QR Code Directly
-                </h3>
-                <p className="text-xs text-[#64748B] mt-0.5">
-                  Point your camera at the faculty QR code or paste the faculty token to auto-detect your active class session.
-                </p>
-              </div>
-            </div>
+            <h3 className="text-sm font-bold text-[#172033] flex items-center gap-2">
+              <QrCode className="w-4 h-4 text-violet-600" />
+              Scan Classroom QR
+            </h3>
             <QRScanner
               onScan={handleScanQR}
               isVerifying={isVerifyingQr}
@@ -520,8 +512,7 @@ export function StudentMarkAttendancePage() {
 
           <EmptyState
             icon={<Clock className="w-8 h-8 text-slate-400" />}
-            title="No Pre-Listed Active Session"
-            description="Once your faculty creates a session for your enrolled batch, it will appear automatically — or scan their QR code directly above."
+            title="No Active Session"
             action={{ label: 'View Weekly Timetable', onClick: () => navigate('/student/weekly-timetable') }}
           />
         </div>
@@ -556,17 +547,6 @@ export function StudentMarkAttendancePage() {
 
           <VerificationTimeline steps={steps} />
 
-          {/* Privacy Transparency Notice */}
-          <div className="p-3 rounded-2xl bg-blue-50/70 border border-blue-200/70 text-[11px] text-blue-900 flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-blue-600 flex-shrink-0" />
-            <span>
-              <strong>Instant Verification:</strong>{' '}
-              {selectedSession.geofenceEnabled
-                ? 'Scan the live classroom QR code and verify classroom GPS proximity in either order.'
-                : 'Scan the faculty classroom QR code below to verify and mark your attendance immediately.'}
-            </span>
-          </div>
-
           {/* Dedicated UI States */}
           {flowState === 'expired' && (
             <GlassCard className="p-6 text-center space-y-2 border-rose-200 bg-rose-50/40">
@@ -597,12 +577,6 @@ export function StudentMarkAttendancePage() {
                 <div>
                   <h4 className="text-sm font-bold">Attendance Verification Rejected</h4>
                   <p className="text-xs text-rose-700 mt-0.5">{errorMsg}</p>
-                  {errorMsg?.includes('GPS signal') && (
-                    <p className="text-xs text-amber-700 mt-2 font-medium">
-                      💡 On a laptop or desktop, the browser uses Wi-Fi/IP location (accuracy ±100–300m) instead of GPS.
-                      Try using your <strong>mobile phone</strong> for precise GPS, or ask your faculty to enable <strong>QR-only mode</strong> for this session.
-                    </p>
-                  )}
                 </div>
               </div>
               <SecondaryButton
@@ -785,13 +759,6 @@ export function StudentMarkAttendancePage() {
                 )}
               </GlassCard>
             )}
-
-          <div className="p-3.5 rounded-2xl bg-white/60 border border-slate-200/80 text-[11px] text-[#64748B] flex items-start gap-2">
-            <ShieldCheck className="w-4 h-4 text-emerald-600 flex-shrink-0 mt-0.5" />
-            <p>
-              <span className="font-bold text-[#172033]">Verification notice:</span> Browser GPS geofencing and rotating QR tokens provide classroom proximity and session-window signals; indoor Wi-Fi/cell triangulation can vary in accuracy and is audited by faculty review.
-            </p>
-          </div>
         </div>
       )}
     </div>

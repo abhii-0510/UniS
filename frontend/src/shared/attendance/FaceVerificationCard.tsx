@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { PrimaryButton, SecondaryButton } from '../ui/Buttons'
 import { attendanceApi } from '../../services/api'
+import { useAuth } from '../../modules/auth/AuthContext'
 
 export interface FaceVerifyResult {
   facePassToken: string
@@ -35,6 +36,43 @@ interface ExtractedFace {
 
 function clamp(n: number, min: number, max: number) {
   return Math.max(min, Math.min(max, n))
+}
+
+interface LocalFaceSync {
+  descriptor: number[]
+  snapshot: string
+  enrolledAt: string
+}
+
+function getFaceSyncKey(uid: string) {
+  return `unis_face_sync_${uid}`
+}
+
+function readLocalFaceSync(uid: string): LocalFaceSync | null {
+  if (!uid) return null
+  try {
+    const raw = window.localStorage.getItem(getFaceSyncKey(uid))
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed?.descriptor) && parsed.descriptor.length >= 16) {
+      return parsed
+    }
+  } catch {}
+  return null
+}
+
+function writeLocalFaceSync(uid: string, payload: LocalFaceSync) {
+  if (!uid) return
+  try {
+    window.localStorage.setItem(getFaceSyncKey(uid), JSON.stringify(payload))
+  } catch {}
+}
+
+function clearLocalFaceSync(uid: string) {
+  if (!uid) return
+  try {
+    window.localStorage.removeItem(getFaceSyncKey(uid))
+  } catch {}
 }
 
 function sampleFrameStats(ctx: CanvasRenderingContext2D, w: number, h: number) {
@@ -200,6 +238,8 @@ export function FaceVerificationCard({
   onVerified,
   onReset,
 }: FaceVerificationCardProps) {
+  const { user } = useAuth()
+  const uid = user?.id || user?._id || ''
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
 
@@ -231,20 +271,70 @@ export function FaceVerificationCard({
     let active = true
     attendanceApi
       .getFaceStatus()
-      .then((res) => {
+      .then(async (res) => {
         if (!active) return
-        if (res.success && res.data) {
+        const localSync = readLocalFaceSync(uid)
+
+        if (res.success && res.data?.enrolled) {
           setEnrolledInfo({
-            enrolled: Boolean(res.data.enrolled),
+            enrolled: true,
             enrolledAt: res.data.enrolledAt,
-            snapshot: res.data.snapshot || '',
+            snapshot: res.data.snapshot || localSync?.snapshot || '',
           })
-          if (res.data.snapshot) {
-            setPreviewSnap(res.data.snapshot)
+          if (res.data.snapshot || localSync?.snapshot) {
+            setPreviewSnap(res.data.snapshot || localSync?.snapshot || null)
+          }
+          return
+        }
+
+        // Check if Admin explicitly reset this Face ID after local enrollment
+        const resetMs = res.data?.adminResetAt ? new Date(res.data.adminResetAt).getTime() : 0
+        const enrolledMs = localSync?.enrolledAt ? new Date(localSync.enrolledAt).getTime() : 0
+        if (resetMs > 0 && resetMs >= enrolledMs) {
+          clearLocalFaceSync(uid)
+          return
+        }
+
+        // Re-sync locked 1-time Face ID if ephemeral backend restarted without DB persistence
+        if (localSync) {
+          try {
+            const synced = await attendanceApi.enrollFace({
+              descriptor: localSync.descriptor,
+              snapshot: localSync.snapshot,
+            })
+            if (active && synced.success) {
+              setEnrolledInfo({
+                enrolled: true,
+                enrolledAt: synced.data?.enrolledAt || localSync.enrolledAt,
+                snapshot: localSync.snapshot,
+              })
+              if (localSync.snapshot) setPreviewSnap(localSync.snapshot)
+            }
+          } catch {
+            // Keep locked visual state from local sync even if network retry races
+            if (active) {
+              setEnrolledInfo({
+                enrolled: true,
+                enrolledAt: localSync.enrolledAt,
+                snapshot: localSync.snapshot,
+              })
+              if (localSync.snapshot) setPreviewSnap(localSync.snapshot)
+            }
           }
         }
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!active) return
+        const localSync = readLocalFaceSync(uid)
+        if (localSync) {
+          setEnrolledInfo({
+            enrolled: true,
+            enrolledAt: localSync.enrolledAt,
+            snapshot: localSync.snapshot,
+          })
+          if (localSync.snapshot) setPreviewSnap(localSync.snapshot)
+        }
+      })
       .finally(() => {
         if (active) setStatusLoading(false)
       })
@@ -252,7 +342,7 @@ export function FaceVerificationCard({
       active = false
       stopCamera()
     }
-  }, [stopCamera])
+  }, [stopCamera, uid])
 
   const startCamera = async () => {
     setStatusError(null)
@@ -305,9 +395,17 @@ export function FaceVerificationCard({
         snapshot: analyzed.snapshot,
       })
       if (vRes.success && vRes.data?.verified) {
+        const enrolledAtNow = new Date().toISOString()
+        if (vRes.data.autoEnrolled || !enrolledInfo.enrolled) {
+          writeLocalFaceSync(uid, {
+            descriptor: analyzed.descriptor,
+            snapshot: analyzed.snapshot,
+            enrolledAt: enrolledAtNow,
+          })
+        }
         setEnrolledInfo((prev) => ({
           enrolled: true,
-          enrolledAt: prev.enrolledAt || new Date().toISOString(),
+          enrolledAt: prev.enrolledAt || enrolledAtNow,
           snapshot: prev.snapshot || analyzed.snapshot,
         }))
         onVerified({
@@ -342,14 +440,9 @@ export function FaceVerificationCard({
                     : 'bg-slate-100 text-slate-600 border-slate-200'
                 }`}
               >
-                {required ? 'Required' : 'Biometric Shield'}
+                {required ? 'Required' : 'Biometric'}
               </span>
             </h3>
-            <p className="text-[11px] text-[#64748B]">
-              {enrolledInfo.enrolled
-                ? 'One-time Face ID registered & locked. Only Admin can edit or reset your Face ID.'
-                : 'One-time setup: your Face ID can only be added once. Only Admin can edit it later.'}
-            </p>
           </div>
         </div>
 
@@ -411,13 +504,10 @@ export function FaceVerificationCard({
                 className="w-full h-full object-cover scale-x-[-1] opacity-60"
               />
             )}
-            <div className="absolute inset-0 bg-slate-950/55 flex flex-col items-center justify-center text-center px-6 text-white gap-2">
-              <Lock className="w-9 h-9 text-emerald-300" />
+            <div className="absolute inset-0 bg-slate-950/50 flex flex-col items-center justify-center text-center px-6 text-white gap-1.5">
+              <Lock className="w-8 h-8 text-emerald-300" />
               <span className="text-xs font-extrabold">
-                Face ID Registered &amp; Permanently Locked (1-Time Only)
-              </span>
-              <span className="text-[11px] text-slate-300 max-w-xs">
-                Your face is saved on this account. Live camera match will be required only when an active class session starts. Contact Admin to edit or reset.
+                Face ID Locked
               </span>
             </div>
           </div>
@@ -427,26 +517,21 @@ export function FaceVerificationCard({
             <div className="absolute inset-0 bg-emerald-950/35 flex flex-col items-center justify-center text-white gap-1.5">
               <ShieldCheck className="w-9 h-9 text-emerald-300" />
               <span className="text-xs font-extrabold">
-                Biometric Match Confirmed ({verifiedResult.confidenceScore}%)
+                Verified ({verifiedResult.confidenceScore}%)
               </span>
             </div>
           </div>
         ) : (
-          <div className="text-center px-6 py-6 space-y-2 text-slate-300">
-            <ScanFace className="w-10 h-10 text-sky-400 mx-auto" />
+          <div className="text-center px-6 py-6 space-y-1.5 text-slate-300">
+            <ScanFace className="w-9 h-9 text-sky-400 mx-auto" />
             <p className="text-xs font-semibold text-white">
               {statusLoading
-                ? 'Checking Face ID Status...'
+                ? 'Checking Face ID...'
                 : verifiedResult
-                ? 'Face Verified for this Check-In'
+                ? 'Face Verified'
                 : enrolledInfo.enrolled
-                ? 'Locked Face ID Ready for Verification'
-                : 'One-Time Face ID Setup'}
-            </p>
-            <p className="text-[11px] text-slate-400 max-w-xs mx-auto">
-              {enrolledInfo.enrolled
-                ? 'Start the camera to match your live face against your locked 1-time Face ID for this session.'
-                : 'Start the front camera once to register your Face ID. Only Admin can change it later.'}
+                ? 'Face ID Ready'
+                : '1-Time Face Registration'}
             </p>
           </div>
         )}

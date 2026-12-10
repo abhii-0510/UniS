@@ -143,8 +143,7 @@ export function LoginPage() {
         {/* Frosted Glass Card */}
         <div className="rounded-3xl bg-gradient-to-br from-white/75 via-white/58 to-white/48 backdrop-blur-2xl border border-white/85 shadow-[0_20px_50px_-10px_rgba(15,23,42,0.12),inset_0_1px_0_rgba(255,255,255,0.92)] p-6 sm:p-8">
           <div className="mb-4">
-            <h2 className="text-xl font-bold text-[#172033]">Sign in to your account</h2>
-            <p className="text-xs text-[#64748B] mt-1">{activeTabMeta.hint}</p>
+            <h2 className="text-xl font-bold text-[#172033]">Sign in</h2>
           </div>
 
           {/* Portal Role Navigation Menu */}

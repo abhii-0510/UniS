@@ -19,6 +19,7 @@ export interface IUser extends Document {
   faceDescriptor?: number[]
   faceEnrolledAt?: Date | null
   faceSnapshot?: string
+  faceResetAt?: Date | null
   createdAt: Date
   updatedAt: Date
 }
@@ -49,6 +50,7 @@ const UserSchema = new Schema<IUser>(
     faceDescriptor: { type: [Number], default: undefined },
     faceEnrolledAt: { type: Date, default: null },
     faceSnapshot: { type: String, default: '' },
+    faceResetAt: { type: Date, default: null },
   },
   {
     timestamps: true,

@@ -215,8 +215,8 @@ export function QRScanner({
             )}
             <p className="text-xs max-w-xs mx-auto leading-relaxed">
               {isStartingCamera
-                ? 'Starting live camera preview...'
-                : cameraError || 'Point your camera at the Faculty QR code to check in automatically.'}
+                ? 'Starting camera...'
+                : cameraError || 'Camera Off'}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2">
               <PrimaryButton
@@ -277,7 +277,7 @@ export function QRScanner({
           className="text-[11px] font-semibold text-violet-700 hover:underline flex items-center gap-1 cursor-pointer"
         >
           <QrCode className="w-3.5 h-3.5" />
-          {showManual ? 'Hide manual QR token / payload entry' : 'Or paste Faculty QR token / payload directly'}
+          {showManual ? 'Hide Token Input' : 'Enter QR Token'}
         </button>
 
         {showManual && (

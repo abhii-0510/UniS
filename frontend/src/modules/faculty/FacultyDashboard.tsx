@@ -57,7 +57,7 @@ export function FacultyDashboard() {
             Good Morning, {user?.name || 'Faculty'}
           </h1>
           <p className="text-xs sm:text-sm text-[#64748B] mt-1">
-            {user?.department || 'Faculty Portal'} • Real-Time Attendance &amp; Classroom Console
+            {user?.department || 'Faculty Portal'}
           </p>
         </div>
 

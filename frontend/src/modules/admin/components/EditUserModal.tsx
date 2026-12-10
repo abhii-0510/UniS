@@ -251,10 +251,6 @@ export function EditUserModal({ isOpen, user, onClose, onUserUpdated }: EditUser
                 )}
               </span>
             </div>
-            <p className="text-[11px] text-[#64748B]">
-              Students can register Face ID once only. As Admin, you can replace or reset their template below.
-            </p>
-
             {adminCamOpen && (
               <div className="rounded-xl overflow-hidden bg-slate-950 aspect-[4/3] max-h-44 relative">
                 <video ref={adminVideoRef} autoPlay muted playsInline className="w-full h-full object-cover scale-x-[-1]" />

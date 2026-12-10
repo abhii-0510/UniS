@@ -56,7 +56,9 @@ export function PageHeader({ title, subtitle, breadcrumbs, actions, badge }: Pag
             </span>
           )}
         </div>
-        {subtitle && <p className="text-sm text-[#64748B] mt-1">{subtitle}</p>}
+        {subtitle && !/[.]$/.test(subtitle.trim()) && subtitle.trim().length <= 56 && (
+          <p className="text-sm text-[#64748B] mt-1">{subtitle}</p>
+        )}
       </div>
 
       {actions && <div className="flex items-center gap-2.5 flex-wrap">{actions}</div>}

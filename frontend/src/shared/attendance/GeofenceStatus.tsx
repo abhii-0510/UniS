@@ -17,7 +17,7 @@ export function GeofenceStatus({
     return (
       <div className="p-3.5 rounded-2xl bg-blue-50 border border-blue-200 flex items-center gap-2.5 text-xs text-blue-800">
         <Loader2 className="w-4 h-4 animate-spin text-blue-600 flex-shrink-0" />
-        <span>Acquiring high-accuracy GPS location (only active during check-in)...</span>
+        <span>Locating GPS...</span>
       </div>
     )
   }
@@ -66,7 +66,7 @@ export function GeofenceStatus({
   return (
     <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center gap-2 text-xs text-[#64748B]">
       <MapPin className="w-4 h-4 text-blue-500 flex-shrink-0" />
-      <span>Location permission is requested only during active attendance verification.</span>
+      <span>GPS Ready</span>
     </div>
   )
 }

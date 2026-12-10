@@ -137,16 +137,13 @@ export function StudentDashboard() {
       ) : (
         <GlassCard className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-slate-200">
           <div>
-            <h3 className="text-base font-bold text-[#172033]">No Live Attendance Window Right Now</h3>
-            <p className="text-xs text-[#64748B] mt-0.5">
-              When your faculty opens an attendance session, you can verify your classroom GPS &amp; QR code here.
-            </p>
+            <h3 className="text-base font-bold text-[#172033]">No Active Attendance Session</h3>
           </div>
           <button
             onClick={() => navigate('/student/mark-attendance')}
             className="px-5 py-2.5 rounded-full bg-emerald-50 text-emerald-700 font-bold text-xs border border-emerald-200 hover:bg-emerald-100"
           >
-            Open Check-In Scanner
+            Open Mark Attendance
           </button>
         </GlassCard>
       )}

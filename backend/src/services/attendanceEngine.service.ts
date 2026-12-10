@@ -91,13 +91,22 @@ interface FaceTemplateEntry {
 const FACE_MATCH_THRESHOLD = 0.78
 const FACE_STORE_FILE = path.resolve(__dirname, '../../data/face-templates.json')
 
-function loadPersistedFaceTemplates(target: Map<string, FaceTemplateEntry>) {
+function loadPersistedFaceTemplates(
+  target: Map<string, FaceTemplateEntry>,
+  resets: Map<string, Date>
+) {
   if (process.env.NODE_ENV === 'test') return
   try {
     if (!fs.existsSync(FACE_STORE_FILE)) return
     const raw = JSON.parse(fs.readFileSync(FACE_STORE_FILE, 'utf-8'))
     if (raw && typeof raw === 'object') {
+      if (raw._adminResets && typeof raw._adminResets === 'object') {
+        for (const [sid, ts] of Object.entries<any>(raw._adminResets)) {
+          if (ts) resets.set(sid, new Date(ts))
+        }
+      }
       for (const [sid, val] of Object.entries<any>(raw)) {
+        if (sid === '_adminResets') continue
         if (Array.isArray(val?.descriptor) && val.descriptor.length >= 16) {
           target.set(sid, {
             descriptor: val.descriptor,
@@ -112,7 +121,10 @@ function loadPersistedFaceTemplates(target: Map<string, FaceTemplateEntry>) {
   }
 }
 
-function savePersistedFaceTemplates(source: Map<string, FaceTemplateEntry>) {
+function savePersistedFaceTemplates(
+  source: Map<string, FaceTemplateEntry>,
+  resets: Map<string, Date>
+) {
   if (process.env.NODE_ENV === 'test') return
   try {
     fs.mkdirSync(path.dirname(FACE_STORE_FILE), { recursive: true })
@@ -124,6 +136,11 @@ function savePersistedFaceTemplates(source: Map<string, FaceTemplateEntry>) {
         snapshot: tpl.snapshot || '',
       }
     }
+    const adminResets: Record<string, string> = {}
+    for (const [sid, dt] of resets.entries()) {
+      adminResets[sid] = dt instanceof Date ? dt.toISOString() : String(dt)
+    }
+    out._adminResets = adminResets
     fs.writeFileSync(FACE_STORE_FILE, JSON.stringify(out), 'utf-8')
   } catch {
     // Best-effort local persistence in memory mode
@@ -166,6 +183,7 @@ const memStore = {
   auditLogs: [] as any[],
   qrPasses: new Map<string, QRPassEntry>(),
   faceTemplates: new Map<string, FaceTemplateEntry>(),
+  adminResets: new Map<string, Date>(),
   facePasses: new Map<string, FacePassEntry>(),
   failedAttempts: new Map<string, number>(), // key: `${sessionId}:${studentId}`
   geofencePolicy: {
@@ -181,7 +199,7 @@ const memStore = {
   },
 }
 
-loadPersistedFaceTemplates(memStore.faceTemplates)
+loadPersistedFaceTemplates(memStore.faceTemplates, memStore.adminResets)
 
 function genId(prefix: string) {
   return `${prefix}-${uuidv4().slice(0, 8)}`
@@ -2001,7 +2019,11 @@ export const attendanceEngine = {
   },
 
   async getStudentFaceStatus(studentId: string) {
-    const tpl = await this._getEnrolledFaceTemplate(studentId)
+    const [tpl, user] = await Promise.all([
+      this._getEnrolledFaceTemplate(studentId),
+      userService.findById(studentId),
+    ])
+    const adminResetAt = memStore.adminResets.get(studentId) || user?.faceResetAt || null
     return {
       enrolled: Boolean(tpl),
       enrolledAt: tpl?.enrolledAt || null,
@@ -2009,6 +2031,7 @@ export const attendanceEngine = {
       hasSnapshot: Boolean(tpl?.snapshot),
       snapshot: tpl?.snapshot || '',
       lockedForStudent: Boolean(tpl),
+      adminResetAt,
     }
   },
 
@@ -2045,12 +2068,13 @@ export const attendanceEngine = {
       ? snapshot.slice(0, 120000)
       : ''
 
+    memStore.adminResets.delete(studentId)
     memStore.faceTemplates.set(studentId, {
       descriptor: normalized,
       enrolledAt,
       snapshot: cleanSnapshot,
     })
-    savePersistedFaceTemplates(memStore.faceTemplates)
+    savePersistedFaceTemplates(memStore.faceTemplates, memStore.adminResets)
 
     // Invalidate any prior unconsumed face verification passes when template changes
     for (const [k, pass] of memStore.facePasses.entries()) {
@@ -2063,6 +2087,7 @@ export const attendanceEngine = {
       faceDescriptor: normalized,
       faceEnrolledAt: enrolledAt,
       faceSnapshot: cleanSnapshot,
+      faceResetAt: null,
     })
 
     const isAdminOverride = Boolean(existing && isAdminActor)
@@ -2093,8 +2118,10 @@ export const attendanceEngine = {
     const student = await userService.findById(params.studentId)
     if (!student) throw new AppValidationError('Student profile not found.', 404)
 
+    const resetAt = new Date()
     memStore.faceTemplates.delete(params.studentId)
-    savePersistedFaceTemplates(memStore.faceTemplates)
+    memStore.adminResets.set(params.studentId, resetAt)
+    savePersistedFaceTemplates(memStore.faceTemplates, memStore.adminResets)
     for (const [k, pass] of memStore.facePasses.entries()) {
       if (pass.studentId === params.studentId) {
         memStore.facePasses.delete(k)
@@ -2105,6 +2132,7 @@ export const attendanceEngine = {
       faceDescriptor: [],
       faceEnrolledAt: null,
       faceSnapshot: '',
+      faceResetAt: resetAt,
     })
 
     await this.recordAudit({
@@ -2170,7 +2198,7 @@ export const attendanceEngine = {
         reason: `Face verification mismatch (${matchPercent}% similarity)`,
       })
       throw new AppValidationError(
-        `Face did not match your enrolled template (${matchPercent}% match). Improve lighting, remove obstructions, or re-enroll your Face ID.`,
+        `Face did not match your enrolled template (${matchPercent}% match). Improve lighting or contact Admin for reset.`,
         403,
         { code: 'FACE_MISMATCH', matchPercent, confidenceScore }
       )

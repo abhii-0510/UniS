@@ -397,8 +397,7 @@ export function FacultyLiveSessionPage() {
 
       {!selectedSession ? (
         <EmptyState
-          title="No Attendance Sessions Yet"
-          description="Create your first geofenced & dynamic QR attendance session for an assigned subject."
+          title="No Live Sessions"
           action={{ label: 'Create Attendance Session', onClick: openCreateModal, icon: <Plus className="w-4 h-4" /> }}
         />
       ) : (
