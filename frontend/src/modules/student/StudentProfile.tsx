@@ -1,15 +1,18 @@
+import { useState } from 'react'
 import { PageHeader } from '../../shared/ui/PageHeader'
 import { GlassCard } from '../../shared/ui/GlassCard'
 import { UserAvatar } from '../../shared/ui/UserAvatar'
 import { StatusBadge } from '../../shared/ui/StatusBadge'
+import { FaceVerificationCard, type FaceVerifyResult } from '../../shared/attendance'
 import { useAuth } from '../auth/AuthContext'
 import { useSystemConfig } from '../system/SystemConfigContext'
 import { BrandLogo } from '../../shared/ui/BrandLogo'
-import { Mail, Phone, Building2, GraduationCap, ShieldCheck, QrCode } from 'lucide-react'
+import { Mail, Phone, Building2, GraduationCap, ShieldCheck } from 'lucide-react'
 
 export function StudentProfile() {
   const { user } = useAuth()
   const { config } = useSystemConfig()
+  const [faceResult, setFaceResult] = useState<FaceVerifyResult | null>(null)
 
   return (
     <div className="space-y-6">
@@ -111,6 +114,14 @@ export function StudentProfile() {
           </GlassCard>
         </div>
       </div>
+
+      <GlassCard className="p-5 border-sky-200/80">
+        <FaceVerificationCard
+          verifiedResult={faceResult}
+          onVerified={(res) => setFaceResult(res)}
+          onReset={() => setFaceResult(null)}
+        />
+      </GlassCard>
     </div>
   )
 }
