@@ -37,6 +37,9 @@ export function errorHandler(
   if (err.name === 'ZodError') {
     return res.status(400).json({ message: 'Validation error', errors: err })
   }
+  if (err.name === 'CastError') {
+    return res.status(400).json({ message: 'Invalid record identifier. Please refresh or sign in again.' })
+  }
 
   // Generic
   const status = (err as AppError).statusCode ?? 500

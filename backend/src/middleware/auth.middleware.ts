@@ -1,5 +1,7 @@
 import { Request, Response, NextFunction } from 'express'
+import mongoose from 'mongoose'
 import { verifyToken, TokenPayload } from '../utils/jwt'
+import { isDbConnected } from '../config/db'
 
 export interface AuthenticatedRequest extends Request {
   user?: TokenPayload
@@ -27,6 +29,14 @@ export function authenticate(req: AuthenticatedRequest, res: Response, next: Nex
     return res.status(401).json({
       success: false,
       message: 'Invalid or expired session token.',
+    })
+  }
+
+  // Reject stale in-memory session tokens (e.g. "user-student-...") after MongoDB connects
+  if (isDbConnected() && !mongoose.isValidObjectId(decoded.userId)) {
+    return res.status(401).json({
+      success: false,
+      message: 'Session updated. Please sign in again.',
     })
   }
 

@@ -11,7 +11,8 @@ import rateLimit from 'express-rate-limit'
 import dotenv from 'dotenv'
 dotenv.config()
 
-import { connectDB } from './config/db'
+import mongoose from 'mongoose'
+import { connectDB, isDbConnected } from './config/db'
 import { userService } from './services/userService'
 import { seedPhase2Data } from './services/seedDataPhase2'
 import { seedPhase3Data } from './services/seedDataPhase3'
@@ -130,7 +131,7 @@ io.use((socket, next) => {
     return next(new Error('Authentication required for real-time socket'))
   }
   const decoded = verifyToken(authToken)
-  if (!decoded) {
+  if (!decoded || (isDbConnected() && !mongoose.isValidObjectId(decoded.userId))) {
     return next(new Error('Invalid or expired socket authentication token'))
   }
   socket.data.user = decoded

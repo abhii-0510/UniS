@@ -1,3 +1,4 @@
+import mongoose from 'mongoose'
 import { UserModel, IUser, UserRole, UserStatus } from '../models/User.model'
 import { DEFAULT_USERS } from './seedData'
 import { isDbConnected } from '../config/db'
@@ -137,11 +138,8 @@ export const userService = {
 
   async findById(id: string): Promise<any | null> {
     if (isDbConnected()) {
-      try {
-        return await UserModel.findById(id).lean()
-      } catch (_e) {
-        // Fallback
-      }
+      if (!mongoose.isValidObjectId(id)) return null
+      return await UserModel.findById(id).lean()
     }
     return memoryUsers.find((u) => (u._id?.toString() || u.id) === id) || null
   },
@@ -293,11 +291,8 @@ export const userService = {
     }
 
     if (isDbConnected()) {
-      try {
-        return await UserModel.findByIdAndUpdate(id, { $set: cleanedData }, { new: true }).lean()
-      } catch (_e) {
-        // fallback
-      }
+      if (!mongoose.isValidObjectId(id)) return null
+      return await UserModel.findByIdAndUpdate(id, { $set: cleanedData }, { new: true }).lean()
     }
 
     const index = memoryUsers.findIndex((u) => (u._id?.toString() || u.id) === id)
@@ -322,12 +317,9 @@ export const userService = {
 
   async deleteUser(id: string): Promise<boolean> {
     if (isDbConnected()) {
-      try {
-        const res = await UserModel.findByIdAndDelete(id)
-        if (res) return true
-      } catch (_e) {
-        // fallback
-      }
+      if (!mongoose.isValidObjectId(id)) return false
+      const res = await UserModel.findByIdAndDelete(id)
+      return Boolean(res)
     }
 
     const prevLen = memoryUsers.length
