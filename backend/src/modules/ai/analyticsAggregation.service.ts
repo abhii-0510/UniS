@@ -121,7 +121,10 @@ export const analyticsAggregationService = {
         ? AttendanceSessionModel.find().sort({ startTime: 1 }).lean()
         : Promise.resolve([...attendanceEngine.memStore.sessions]),
       dbOnline
-        ? AttendanceRecordModel.find().sort({ markedAt: 1 }).lean()
+        ? AttendanceRecordModel.find()
+            .select('studentId sessionId subjectId facultyId status markedAt verificationStatus riskScore')
+            .sort({ markedAt: 1 })
+            .lean()
         : Promise.resolve([...attendanceEngine.memStore.records]),
     ])
 

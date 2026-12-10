@@ -7,6 +7,7 @@ import { AttendanceRecordModel, AttendanceStatus, VerificationStatus } from '../
 import { QRTokenModel } from '../models/QRToken.model'
 import { AttendanceAuditLogModel } from '../models/AttendanceAuditLog.model'
 import { ClassroomModel } from '../models/Classroom.model'
+import { EnrollmentModel } from '../models/Enrollment.model'
 import { isDbConnected } from '../config/db'
 import { haversineDistance } from '../shared/utils/haversine'
 import { academicService, AppValidationError, refId } from './academicService'
@@ -587,6 +588,21 @@ export const attendanceEngine = {
       if (filters.programId) q.programId = filters.programId
       if (filters.section) q.section = filters.section.toUpperCase()
 
+      if (filters.role === 'student' && filters.userId) {
+        const studentEnrs = await EnrollmentModel.find({
+          student: filters.userId,
+          status: 'active',
+        })
+          .select('program semester section')
+          .lean()
+        if (studentEnrs.length === 0) return []
+        q.$or = studentEnrs.map((e: any) => ({
+          programId: e.program,
+          semesterId: e.semester,
+          section: String(e.section || '').toUpperCase(),
+        }))
+      }
+
       const docs = await AttendanceSessionModel.find(q)
         .populate('subjectId', 'name code credits subjectType')
         .populate('facultyId', 'name email erpId department')
@@ -596,13 +612,70 @@ export const attendanceEngine = {
         .sort({ createdAt: -1 })
         .lean()
 
-      const recCounts = await AttendanceRecordModel.find({
-        sessionId: { $in: docs.map((d) => d._id) },
-      }).lean()
+      if (docs.length === 0) return []
 
-      sessions = docs.map((d) => ({
+      const docIds = docs.map((d) => d._id)
+      const [statsAgg, studentRecs] = await Promise.all([
+        AttendanceRecordModel.aggregate([
+          { $match: { sessionId: { $in: docIds } } },
+          {
+            $group: {
+              _id: '$sessionId',
+              total: { $sum: 1 },
+              present: { $sum: { $cond: [{ $eq: ['$status', 'present'] }, 1, 0] } },
+              late: { $sum: { $cond: [{ $eq: ['$status', 'late'] }, 1, 0] } },
+              absent: { $sum: { $cond: [{ $eq: ['$status', 'absent'] }, 1, 0] } },
+              excused: { $sum: { $cond: [{ $eq: ['$status', 'excused'] }, 1, 0] } },
+              rejected: { $sum: { $cond: [{ $eq: ['$status', 'rejected'] }, 1, 0] } },
+              suspicious: { $sum: { $cond: [{ $eq: ['$verificationStatus', 'suspicious'] }, 1, 0] } },
+              needsReview: { $sum: { $cond: [{ $eq: ['$verificationStatus', 'needs_review'] }, 1, 0] } },
+            },
+          },
+        ]),
+        filters.role === 'student' && filters.userId
+          ? AttendanceRecordModel.find({
+              studentId: filters.userId,
+              sessionId: { $in: docIds },
+            })
+              .select('sessionId status markedAt verificationStatus qrVerification faceVerification distanceFromClassroom')
+              .lean()
+          : Promise.resolve([]),
+      ])
+
+      const statsMap = new Map<string, any>(
+        statsAgg.map((st: any) => [
+          String(st._id),
+          {
+            total: st.total || 0,
+            present: st.present || 0,
+            late: st.late || 0,
+            absent: st.absent || 0,
+            excused: st.excused || 0,
+            rejected: st.rejected || 0,
+            suspicious: st.suspicious || 0,
+            needsReview: st.needsReview || 0,
+          },
+        ])
+      )
+      const myRecMap = new Map<string, any>(
+        studentRecs.map((r: any) => [refId(r.sessionId), r])
+      )
+
+      const emptyStats = {
+        total: 0,
+        present: 0,
+        late: 0,
+        absent: 0,
+        excused: 0,
+        rejected: 0,
+        suspicious: 0,
+        needsReview: 0,
+      }
+
+      return docs.map((d) => ({
         ...d,
-        stats: this._computeStats(recCounts.filter((r) => refId(r.sessionId) === refId(d))),
+        stats: statsMap.get(refId(d)) || { ...emptyStats },
+        ...(filters.role === 'student' ? { myRecord: myRecMap.get(refId(d)) || null } : {}),
       }))
     } else {
       const filtered = memStore.sessions
@@ -1886,27 +1959,53 @@ export const attendanceEngine = {
   },
 
   async getAdminOverview() {
-    const [sessions, allRecords, logs, depts, progs, classrooms] = await Promise.all([
+    const [sessions, recSummary, logs, depts, progs, classrooms] = await Promise.all([
       this.listSessions({}),
-      isDbConnected() ? AttendanceRecordModel.find().lean() : Promise.resolve(memStore.records),
+      isDbConnected()
+        ? AttendanceRecordModel.aggregate([
+            {
+              $group: {
+                _id: null,
+                total: { $sum: 1 },
+                countable: {
+                  $sum: {
+                    $cond: [{ $and: [{ $ne: ['$status', 'rejected'] }, { $ne: ['$status', 'pending'] }] }, 1, 0],
+                  },
+                },
+                attended: {
+                  $sum: { $cond: [{ $in: ['$status', ['present', 'late', 'excused']] }, 1, 0] },
+                },
+                flagged: {
+                  $sum: { $cond: [{ $in: ['$verificationStatus', ['suspicious', 'needs_review']] }, 1, 0] },
+                },
+              },
+            },
+          ])
+        : Promise.resolve([
+            {
+              total: memStore.records.length,
+              countable: memStore.records.filter((r) => r.status !== 'rejected' && r.status !== 'pending').length,
+              attended: memStore.records.filter((r) => r.status === 'present' || r.status === 'late' || r.status === 'excused').length,
+              flagged: memStore.records.filter((r) => r.verificationStatus === 'suspicious' || r.verificationStatus === 'needs_review').length,
+            },
+          ]),
       this.getAuditLogs({ limit: 20 }),
       academicService.listDepartments({}),
       academicService.listPrograms({}),
       academicService.listClassrooms({}),
     ])
 
-    const countable = allRecords.filter((r) => r.status !== 'rejected' && r.status !== 'pending')
-    const attended = countable.filter((r) => r.status === 'present' || r.status === 'late' || r.status === 'excused').length
-    const overallRate = countable.length > 0 ? Number(((attended / countable.length) * 100).toFixed(1)) : 0
+    const agg = recSummary[0] || { total: 0, countable: 0, attended: 0, flagged: 0 }
+    const overallRate = agg.countable > 0 ? Number(((agg.attended / agg.countable) * 100).toFixed(1)) : 0
 
     return {
       totalSessions: sessions.length,
       activeSessionsCount: sessions.filter((s) => s.status === 'active').length,
       pausedSessionsCount: sessions.filter((s) => s.status === 'paused').length,
       completedSessionsCount: sessions.filter((s) => s.status === 'completed').length,
-      totalAttendanceRecords: allRecords.length,
+      totalAttendanceRecords: agg.total,
       overallAttendanceRate: overallRate,
-      flaggedAttemptsCount: allRecords.filter((r) => r.verificationStatus === 'suspicious' || r.verificationStatus === 'needs_review').length,
+      flaggedAttemptsCount: agg.flagged,
       departmentsCount: depts.length,
       programsCount: progs.length,
       classroomsCount: classrooms.length,

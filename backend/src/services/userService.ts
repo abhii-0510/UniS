@@ -40,7 +40,7 @@ export const userService = {
   async getAllUsersRaw(): Promise<any[]> {
     if (isDbConnected()) {
       try {
-        return await UserModel.find().select('-passwordHash').lean()
+        return await UserModel.find().select('-passwordHash -faceSnapshot -faceDescriptor').lean()
       } catch (_e) {
         // fallback
       }
@@ -162,7 +162,12 @@ export const userService = {
 
         const total = await UserModel.countDocuments(query)
         const skip = (page - 1) * limit
-        const users = await UserModel.find(query).skip(skip).limit(limit).sort({ createdAt: -1 }).lean()
+        const users = await UserModel.find(query)
+          .select('-passwordHash -faceSnapshot -faceDescriptor')
+          .skip(skip)
+          .limit(limit)
+          .sort({ createdAt: -1 })
+          .lean()
 
         return {
           users,

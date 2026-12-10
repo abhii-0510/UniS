@@ -360,8 +360,7 @@ async function startServer() {
 
   if (process.env.SEED_SAMPLE_DATA === 'true') {
     await seedPhase3Data()
-    await seedPhase5Data()
-    await seedPhase6Data()
+    await Promise.all([seedPhase5Data(), seedPhase6Data()])
   }
 
   // Background job scheduler (notifications, reports, health, cleanups, consistency, backups)
