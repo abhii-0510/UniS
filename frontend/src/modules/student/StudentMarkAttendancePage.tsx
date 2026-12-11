@@ -81,9 +81,30 @@ export function StudentMarkAttendancePage() {
   const faceVerificationRef = useRef(faceVerification)
   faceVerificationRef.current = faceVerification
 
-  const loadSessions = useCallback(async () => {
-    setIsLoading(true)
-    setLoadError(null)
+  const selectedSessionRef = useRef<any>(null)
+  selectedSessionRef.current = selectedSession
+  const flowStateRef = useRef(flowState)
+  flowStateRef.current = flowState
+
+  const resolveInitialFlow = (session: any) => {
+    if (!session) return 'no_active_session' as const
+    if (session.myRecord) return 'duplicate' as const
+    if (session.status !== 'active' || Date.now() > new Date(session.lateWindowEnd).getTime()) {
+      return 'expired' as const
+    }
+    return session.geofenceEnabled
+      ? ('location_required' as const)
+      : session.qrEnabled
+      ? ('qr_scanner_active' as const)
+      : ('qr_verified' as const)
+  }
+
+  const loadSessions = useCallback(async (isSilent?: unknown) => {
+    const silent = isSilent === true
+    if (!silent) {
+      setIsLoading(true)
+      setLoadError(null)
+    }
     try {
       const res = await attendanceApi.listSessions({ status: 'active,paused' })
       if (res.success) {
@@ -92,25 +113,79 @@ export function StudentMarkAttendancePage() {
         )
         setSessions(activeSessions)
 
-        const active = activeSessions.find((s: any) => s.status === 'active') || activeSessions[0] || null
-        setSelectedSession(active)
-        if (!active) {
+        if (!silent) {
+          const active = activeSessions.find((s: any) => s.status === 'active') || activeSessions[0] || null
+          setSelectedSession(active)
+          if (active?.myRecord) setConfirmedRecord(active.myRecord)
+          setFlowState(resolveInitialFlow(active))
+          return
+        }
+
+        const prevSelected = selectedSessionRef.current
+        const prevId = prevSelected?._id || prevSelected?.id || null
+        const prevFlow = flowStateRef.current
+
+        const matchingCurrent = prevId
+          ? activeSessions.find((s: any) => (s._id || s.id) === prevId) || null
+          : null
+        const fallbackActive =
+          activeSessions.find((s: any) => s.status === 'active') || activeSessions[0] || null
+
+        if (prevId && (prevFlow === 'success' || prevFlow === 'duplicate')) {
+          if (matchingCurrent) {
+            setSelectedSession(matchingCurrent)
+          } else if (fallbackActive && fallbackActive.status === 'active' && !fallbackActive.myRecord) {
+            setSelectedSession(fallbackActive)
+            setFlowState(resolveInitialFlow(fallbackActive))
+          }
+          return
+        }
+
+        if (!matchingCurrent && fallbackActive) {
+          setSelectedSession(fallbackActive)
+          if (fallbackActive.myRecord) setConfirmedRecord(fallbackActive.myRecord)
+          setFlowState(resolveInitialFlow(fallbackActive))
+          return
+        }
+
+        if (prevId && !matchingCurrent && !fallbackActive) {
+          if (prevFlow === 'no_active_session') {
+            setSelectedSession(null)
+            setFlowState('no_active_session')
+          } else {
+            setSelectedSession({ ...prevSelected, status: 'completed' })
+            flowStateRef.current = 'expired'
+            setFlowState('expired')
+          }
+          return
+        }
+
+        if (matchingCurrent) {
+          setSelectedSession(matchingCurrent)
+          if (matchingCurrent.myRecord) {
+            setConfirmedRecord(matchingCurrent.myRecord)
+            setFlowState('duplicate')
+          } else if (
+            matchingCurrent.status !== 'active' ||
+            Date.now() > new Date(matchingCurrent.lateWindowEnd).getTime()
+          ) {
+            setFlowState('expired')
+          } else if (prevFlow === 'no_active_session' || prevFlow === 'expired') {
+            setFlowState(resolveInitialFlow(matchingCurrent))
+          }
+        } else if (!fallbackActive && prevFlow !== 'expired') {
+          setSelectedSession(null)
           setFlowState('no_active_session')
-        } else if (active.myRecord) {
-          setConfirmedRecord(active.myRecord)
-          setFlowState('duplicate')
-        } else if (active.status !== 'active' || Date.now() > new Date(active.lateWindowEnd).getTime()) {
-          setFlowState('expired')
-        } else {
-          setFlowState(active.geofenceEnabled ? 'location_required' : active.qrEnabled ? 'qr_scanner_active' : 'qr_verified')
         }
       }
     } catch (err: any) {
-      const msg = err.response?.data?.message || err.message || 'Failed to check active sessions'
-      setLoadError(msg)
-      toast.error(msg)
+      if (!silent) {
+        const msg = err.response?.data?.message || err.message || 'Failed to check active sessions'
+        setLoadError(msg)
+        toast.error(msg)
+      }
     } finally {
-      setIsLoading(false)
+      if (!silent) setIsLoading(false)
     }
   }, [])
 
@@ -118,26 +193,68 @@ export function StudentMarkAttendancePage() {
     loadSessions()
   }, [loadSessions])
 
-  // Real-time session closure subscription via Socket.IO
+  // Real-time session lifecycle subscription (works even when no session is initially active)
   useEffect(() => {
-    const sid = selectedSession?._id || selectedSession?.id
-    if (!sid) return
     const sock = getAttendanceSocket()
-    if (!sock) return
+    const syncNow = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      loadSessions(true)
+    }
 
-    sock.emit('join-session', sid)
+    window.addEventListener('focus', syncNow)
+    document.addEventListener('visibilitychange', syncNow)
+    const pollTimer = window.setInterval(syncNow, 5000)
+
+    if (!sock) {
+      return () => {
+        window.removeEventListener('focus', syncNow)
+        document.removeEventListener('visibilitychange', syncNow)
+        window.clearInterval(pollTimer)
+      }
+    }
+
+    const sid = selectedSession?._id || selectedSession?.id || null
+    if (sid) sock.emit('join-session', sid)
+
+    const onSessionChange = () => {
+      loadSessions(true)
+    }
+
     const onClosed = (payload: any) => {
-      if (payload.sessionId === sid && flowState !== 'success' && flowState !== 'duplicate') {
+      if (
+        sid &&
+        payload?.sessionId === sid &&
+        flowStateRef.current !== 'success' &&
+        flowStateRef.current !== 'duplicate' &&
+        flowStateRef.current !== 'expired'
+      ) {
+        flowStateRef.current = 'expired'
         setFlowState('expired')
         toast.error('Faculty ended this attendance session.')
       }
+      loadSessions(true)
     }
+
+    sock.on('session:started', onSessionChange)
+    sock.on('session:created', onSessionChange)
+    sock.on('session:resumed', onSessionChange)
+    sock.on('session:paused', onSessionChange)
     sock.on('session:closed', onClosed)
+    sock.on('connect', onSessionChange)
+
     return () => {
+      window.removeEventListener('focus', syncNow)
+      document.removeEventListener('visibilitychange', syncNow)
+      window.clearInterval(pollTimer)
+      sock.off('session:started', onSessionChange)
+      sock.off('session:created', onSessionChange)
+      sock.off('session:resumed', onSessionChange)
+      sock.off('session:paused', onSessionChange)
       sock.off('session:closed', onClosed)
-      sock.emit('leave-session', sid)
+      sock.off('connect', onSessionChange)
+      if (sid) sock.emit('leave-session', sid)
     }
-  }, [selectedSession, flowState])
+  }, [selectedSession?._id, selectedSession?.id, loadSessions])
 
   const selectSession = (sess: any) => {
     setSelectedSession(sess)

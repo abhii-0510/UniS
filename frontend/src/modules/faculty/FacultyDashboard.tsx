@@ -15,6 +15,7 @@ import { StatCard } from '../../shared/ui/StatCard'
 import { PrimaryButton, SecondaryButton } from '../../shared/ui/Buttons'
 import { useAuth } from '../auth/AuthContext'
 import { attendanceApi, subjectsApi, timetableApi } from '../../services/api'
+import { getAttendanceSocket } from '../../services/socket'
 import { SessionCard } from '../../shared/attendance'
 
 export function FacultyDashboard() {
@@ -26,6 +27,8 @@ export function FacultyDashboard() {
   const [timetable, setTimetable] = useState<any[]>([])
 
   useEffect(() => {
+    let activeFlag = true
+
     async function load() {
       try {
         const [sessRes, subRes, ttRes] = await Promise.all([
@@ -33,12 +36,57 @@ export function FacultyDashboard() {
           subjectsApi.getMy(),
           timetableApi.getMy(),
         ])
+        if (!activeFlag) return
         if (sessRes.success) setSessions(sessRes.data || [])
         if (subRes.success) setSubjects(subRes.data || [])
         if (ttRes.success) setTimetable(ttRes.data || [])
       } catch (_e) {}
     }
+
+    async function syncSessions() {
+      try {
+        const sessRes = await attendanceApi.listSessions()
+        if (activeFlag && sessRes.success) setSessions(sessRes.data || [])
+      } catch (_e) {}
+    }
+
     load()
+
+    const syncIfVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      syncSessions()
+    }
+
+    window.addEventListener('focus', syncIfVisible)
+    document.addEventListener('visibilitychange', syncIfVisible)
+    const pollTimer = window.setInterval(syncIfVisible, 10000)
+
+    const sock = getAttendanceSocket()
+    if (sock) {
+      sock.on('session:started', syncSessions)
+      sock.on('session:created', syncSessions)
+      sock.on('session:paused', syncSessions)
+      sock.on('session:resumed', syncSessions)
+      sock.on('session:closed', syncSessions)
+      sock.on('attendance:marked', syncSessions)
+      sock.on('connect', syncSessions)
+    }
+
+    return () => {
+      activeFlag = false
+      window.removeEventListener('focus', syncIfVisible)
+      document.removeEventListener('visibilitychange', syncIfVisible)
+      window.clearInterval(pollTimer)
+      if (sock) {
+        sock.off('session:started', syncSessions)
+        sock.off('session:created', syncSessions)
+        sock.off('session:paused', syncSessions)
+        sock.off('session:resumed', syncSessions)
+        sock.off('session:closed', syncSessions)
+        sock.off('attendance:marked', syncSessions)
+        sock.off('connect', syncSessions)
+      }
+    }
   }, [])
 
   const activeSession = sessions.find((s) => s.status === 'active' || s.status === 'paused')

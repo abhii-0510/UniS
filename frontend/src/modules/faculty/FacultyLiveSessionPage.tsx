@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { Play, Pause, Square, Plus, RefreshCw, History, AlertCircle, MapPin, Compass, QrCode, ShieldCheck } from 'lucide-react'
@@ -52,6 +52,9 @@ export function FacultyLiveSessionPage() {
   const [modalStatus, setModalStatus] = useState('present')
   const [modalReason, setModalReason] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [lifecycleAction, setLifecycleAction] = useState<'start' | 'pause' | 'resume' | 'end' | null>(null)
+  const selectedSessionIdRef = useRef<string | null>(null)
+  selectedSessionIdRef.current = selectedSession?._id || selectedSession?.id || null
   const [createError, setCreateError] = useState<string | null>(null)
   const [gpsNotice, setGpsNotice] = useState<string | null>(null)
   const [isDetectingGps, setIsDetectingGps] = useState(false)
@@ -92,8 +95,9 @@ export function FacultyLiveSessionPage() {
     }
   }, [])
 
-  const loadAll = useCallback(async () => {
-    setIsLoading(true)
+  const loadAll = useCallback(async (isSilent?: unknown) => {
+    const silent = isSilent === true
+    if (!silent) setIsLoading(true)
     try {
       const [sessRes, subRes, roomRes, ttRes] = await Promise.all([
         attendanceApi.listSessions(),
@@ -104,21 +108,26 @@ export function FacultyLiveSessionPage() {
       if (sessRes.success) {
         const list = sessRes.data || []
         setSessions(list)
+        const currentId = selectedSessionIdRef.current
         const target =
           (paramSessionId && list.find((s: any) => (s._id || s.id) === paramSessionId)) ||
+          (silent && currentId && list.find((s: any) => (s._id || s.id) === currentId)) ||
           list.find((s: any) => s.status === 'active' || s.status === 'paused' || s.status === 'scheduled') ||
           list[0] ||
           null
         setSelectedSession(target)
-        if (target) await loadSessionDetail(target._id || target.id)
+        const targetId = target?._id || target?.id || null
+        if (targetId && (!silent || targetId !== currentId)) {
+          await loadSessionDetail(targetId)
+        }
       }
       if (subRes.success) setSubjects(subRes.data || [])
       if (roomRes.success) setClassrooms(roomRes.data || [])
       if (ttRes.success) setTimetableSlots(ttRes.data || [])
     } catch (err: any) {
-      toast.error(err.response?.data?.message || 'Failed to load attendance workspace')
+      if (!silent) toast.error(err.response?.data?.message || 'Failed to load attendance workspace')
     } finally {
-      setIsLoading(false)
+      if (!silent) setIsLoading(false)
     }
   }, [paramSessionId, loadSessionDetail])
 
@@ -126,21 +135,40 @@ export function FacultyLiveSessionPage() {
     loadAll()
   }, [loadAll])
 
-  // Real-time Socket.IO room subscription for Faculty Monitor
+  // Real-time Socket.IO subscription & visibility sync for Faculty Monitor
   useEffect(() => {
-    const sid = selectedSession?._id || selectedSession?.id
-    if (!sid) return
+    const sid = selectedSession?._id || selectedSession?.id || null
     const sock = getAttendanceSocket()
-    if (!sock) return
 
-    sock.emit('join-session', sid, (ack: any) => {
-      if (ack && !ack.ok) {
-        toast.error(ack.message || 'Live socket subscription denied')
+    const syncNow = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      loadAll(true)
+      const currentId = selectedSessionIdRef.current
+      if (currentId) loadSessionDetail(currentId)
+    }
+
+    window.addEventListener('focus', syncNow)
+    document.addEventListener('visibilitychange', syncNow)
+    const pollTimer = window.setInterval(syncNow, 10000)
+
+    if (!sock) {
+      return () => {
+        window.removeEventListener('focus', syncNow)
+        document.removeEventListener('visibilitychange', syncNow)
+        window.clearInterval(pollTimer)
       }
-    })
+    }
+
+    if (sid) {
+      sock.emit('join-session', sid, (ack: any) => {
+        if (ack && !ack.ok) {
+          toast.error(ack.message || 'Live socket subscription denied')
+        }
+      })
+    }
 
     const onMarked = (payload: any) => {
-      if (payload.sessionId !== sid) return
+      if (!sid || payload.sessionId !== sid) return
       setRecords((prev) => {
         const exists = prev.some((r) => (r._id || r.id) === (payload.record?._id || payload.record?.id))
         return exists ? prev : [payload.record, ...prev]
@@ -155,26 +183,42 @@ export function FacultyLiveSessionPage() {
     }
 
     const onCorrected = (payload: any) => {
-      if (payload.sessionId !== sid) return
+      if (!sid || payload.sessionId !== sid) return
       loadSessionDetail(sid)
     }
 
-    const onClosed = (payload: any) => {
-      if (payload.sessionId !== sid) return
-      loadSessionDetail(sid)
+    const onLifecycleSocket = (payload?: any) => {
+      loadAll(true)
+      const currentId = selectedSessionIdRef.current
+      if (currentId && (!payload?.sessionId || payload.sessionId === currentId)) {
+        loadSessionDetail(currentId)
+      }
     }
 
     sock.on('attendance:marked', onMarked)
     sock.on('attendance:corrected', onCorrected)
-    sock.on('session:closed', onClosed)
+    sock.on('session:started', onLifecycleSocket)
+    sock.on('session:created', onLifecycleSocket)
+    sock.on('session:paused', onLifecycleSocket)
+    sock.on('session:resumed', onLifecycleSocket)
+    sock.on('session:closed', onLifecycleSocket)
+    sock.on('connect', onLifecycleSocket)
 
     return () => {
+      window.removeEventListener('focus', syncNow)
+      document.removeEventListener('visibilitychange', syncNow)
+      window.clearInterval(pollTimer)
       sock.off('attendance:marked', onMarked)
       sock.off('attendance:corrected', onCorrected)
-      sock.off('session:closed', onClosed)
-      sock.emit('leave-session', sid)
+      sock.off('session:started', onLifecycleSocket)
+      sock.off('session:created', onLifecycleSocket)
+      sock.off('session:paused', onLifecycleSocket)
+      sock.off('session:resumed', onLifecycleSocket)
+      sock.off('session:closed', onLifecycleSocket)
+      sock.off('connect', onLifecycleSocket)
+      if (sid) sock.emit('leave-session', sid)
     }
-  }, [selectedSession?._id, selectedSession?.id, loadSessionDetail])
+  }, [selectedSession?._id, selectedSession?.id, loadSessionDetail, loadAll])
 
   const openCreateModal = () => {
     setCreateError(null)
@@ -315,8 +359,9 @@ export function FacultyLiveSessionPage() {
   }
 
   const handleLifecycle = async (action: 'start' | 'pause' | 'resume' | 'end') => {
-    if (!selectedSession) return
+    if (!selectedSession || lifecycleAction) return
     const sid = selectedSession._id || selectedSession.id
+    setLifecycleAction(action)
     try {
       const res =
         action === 'start'
@@ -327,12 +372,17 @@ export function FacultyLiveSessionPage() {
           ? await attendanceApi.resumeSession(sid)
           : await attendanceApi.endSession(sid, true)
       if (res.success) {
+        if (res.data) {
+          setSelectedSession(res.data)
+          setSessions((prev) => prev.map((s) => ((s._id || s.id) === sid ? res.data : s)))
+        }
         toast.success(`Session ${action === 'end' ? 'ended' : action + 'ed'}!`)
-        await loadSessionDetail(sid)
-        loadAll()
+        await Promise.all([loadSessionDetail(sid), loadAll(true)])
       }
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Status transition failed')
+    } finally {
+      setLifecycleAction(null)
     }
   }
 
@@ -445,26 +495,58 @@ export function FacultyLiveSessionPage() {
               />
 
               {selectedSession.status === 'scheduled' && (
-                <PrimaryButton size="sm" onClick={() => handleLifecycle('start')} icon={<Play className="w-3.5 h-3.5" />}>
+                <PrimaryButton
+                  size="sm"
+                  onClick={() => handleLifecycle('start')}
+                  isLoading={lifecycleAction === 'start'}
+                  disabled={Boolean(lifecycleAction)}
+                  icon={<Play className="w-3.5 h-3.5" />}
+                >
                   Start Session
                 </PrimaryButton>
               )}
               {selectedSession.status === 'active' && (
                 <>
-                  <SecondaryButton size="sm" onClick={() => handleLifecycle('pause')} icon={<Pause className="w-3.5 h-3.5" />}>
+                  <SecondaryButton
+                    size="sm"
+                    onClick={() => handleLifecycle('pause')}
+                    isLoading={lifecycleAction === 'pause'}
+                    disabled={Boolean(lifecycleAction)}
+                    icon={<Pause className="w-3.5 h-3.5" />}
+                  >
                     Pause
                   </SecondaryButton>
-                  <PrimaryButton variant="danger" size="sm" onClick={() => handleLifecycle('end')} icon={<Square className="w-3.5 h-3.5" />}>
+                  <PrimaryButton
+                    variant="danger"
+                    size="sm"
+                    onClick={() => handleLifecycle('end')}
+                    isLoading={lifecycleAction === 'end'}
+                    disabled={Boolean(lifecycleAction)}
+                    icon={<Square className="w-3.5 h-3.5" />}
+                  >
                     End Session
                   </PrimaryButton>
                 </>
               )}
               {selectedSession.status === 'paused' && (
                 <>
-                  <PrimaryButton size="sm" onClick={() => handleLifecycle('resume')} icon={<Play className="w-3.5 h-3.5" />}>
+                  <PrimaryButton
+                    size="sm"
+                    onClick={() => handleLifecycle('resume')}
+                    isLoading={lifecycleAction === 'resume'}
+                    disabled={Boolean(lifecycleAction)}
+                    icon={<Play className="w-3.5 h-3.5" />}
+                  >
                     Resume
                   </PrimaryButton>
-                  <PrimaryButton variant="danger" size="sm" onClick={() => handleLifecycle('end')} icon={<Square className="w-3.5 h-3.5" />}>
+                  <PrimaryButton
+                    variant="danger"
+                    size="sm"
+                    onClick={() => handleLifecycle('end')}
+                    isLoading={lifecycleAction === 'end'}
+                    disabled={Boolean(lifecycleAction)}
+                    icon={<Square className="w-3.5 h-3.5" />}
+                  >
                     End Session
                   </PrimaryButton>
                 </>

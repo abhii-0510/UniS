@@ -42,6 +42,13 @@ function emitRoom(room: string, event: string, payload: any) {
   }
 }
 
+function emitSessionLifecycle(sessionId: string, event: string, payload: any) {
+  emitRoom(`session:${sessionId}`, event, payload)
+  emitRoom('role:student', event, payload)
+  emitRoom('role:faculty', event, payload)
+  emitRoom('role:admin', event, payload)
+}
+
 export function sha256(val: string): string {
   return crypto.createHash('sha256').update(val).digest('hex')
 }
@@ -540,15 +547,30 @@ export const attendanceEngine = {
       reason: 'Attendance session initialized',
     })
 
-    if (initialStatus === 'active' && qrEnabled) {
-      await this.rotateQRToken(refId(created), actor)
-      emitRoom(`session:${refId(created)}`, 'session:started', { sessionId: refId(created), status: 'active' })
+    if (initialStatus === 'active') {
+      if (qrEnabled) {
+        await this.rotateQRToken(refId(created), actor)
+      }
+      const sid = refId(created)
+      emitSessionLifecycle(sid, 'session:started', {
+        sessionId: sid,
+        status: 'active',
+        section: created.section,
+        programId: refId(created.programId),
+        semesterId: refId(created.semesterId),
+      })
       fireAttendanceEvent({
         type: 'SESSION_STARTED',
-        sessionId: refId(created),
+        sessionId: sid,
         sessionCode,
         programId: refId(created.programId),
         semesterId: refId(created.semesterId),
+        section: created.section,
+      })
+    } else {
+      emitSessionLifecycle(refId(created), 'session:created', {
+        sessionId: refId(created),
+        status: initialStatus,
         section: created.section,
       })
     }
@@ -784,7 +806,13 @@ export const attendanceEngine = {
       reason: 'Faculty opened attendance window',
     })
 
-    emitRoom(`session:${sessionId}`, 'session:started', { sessionId, status: 'active' })
+    emitSessionLifecycle(sessionId, 'session:started', {
+      sessionId,
+      status: 'active',
+      section: session.section,
+      programId: refId(session.programId),
+      semesterId: refId(session.semesterId),
+    })
     const fullStarted = await this.getSessionById(sessionId)
     fireAttendanceEvent({
       type: 'SESSION_STARTED',
@@ -822,7 +850,8 @@ export const attendanceEngine = {
       reason: 'Attendance temporarily paused by faculty',
     })
 
-    emitRoom(`session:${sessionId}`, 'session:paused', { sessionId, status: 'paused' })
+    emitSessionLifecycle(sessionId, 'session:paused', { sessionId, status: 'paused' })
+    fireAttendanceEvent({ type: 'SESSION_PAUSED', sessionId })
     return await this.getSessionById(sessionId)
   },
 
@@ -852,7 +881,8 @@ export const attendanceEngine = {
       reason: 'Attendance resumed by faculty',
     })
 
-    emitRoom(`session:${sessionId}`, 'session:resumed', { sessionId, status: 'active' })
+    emitSessionLifecycle(sessionId, 'session:resumed', { sessionId, status: 'active' })
+    fireAttendanceEvent({ type: 'SESSION_RESUMED', sessionId })
     return await this.getSessionById(sessionId)
   },
 
@@ -886,20 +916,37 @@ export const attendanceEngine = {
       const markedSet = new Set(existingRecords.map((r) => refId(r.studentId)))
       const absentTargets = enrollments.filter((e) => !markedSet.has(refId(e.student)))
 
-      for (const enr of absentTargets) {
-        const stuId = refId(enr.student)
-        await this._insertRecordSafe({
-          studentId: stuId,
+      if (absentTargets.length > 0) {
+        const absentDocs = absentTargets.map((enr) => ({
+          studentId: refId(enr.student),
           sessionId,
           subjectId: refId(session.subjectId),
           facultyId: refId(session.facultyId),
-          status: 'absent',
+          status: 'absent' as AttendanceStatus,
           markedAt: now,
           qrVerification: { verified: false },
-          verificationStatus: 'normal',
+          verificationStatus: 'normal' as VerificationStatus,
           riskScore: 0,
-          riskFlags: [],
-        })
+          riskFlags: [] as string[],
+          correctionHistory: [],
+        }))
+
+        if (isDbConnected()) {
+          try {
+            await AttendanceRecordModel.insertMany(absentDocs, { ordered: false })
+          } catch (err: any) {
+            // Ignore duplicate key (11000) if a student checked in concurrently
+            const hasNonDuplicate =
+              err?.code !== 11000 &&
+              (!Array.isArray(err?.writeErrors) || err.writeErrors.some((w: any) => w?.code !== 11000))
+            if (hasNonDuplicate) throw err
+          }
+        } else {
+          for (const d of absentDocs) {
+            const id = genId('rec')
+            memStore.records.unshift({ _id: id, id, ...d, createdAt: now, updatedAt: now })
+          }
+        }
       }
     }
 
@@ -912,10 +959,16 @@ export const attendanceEngine = {
       reason: 'Attendance session ended and QR tokens invalidated',
     })
 
-    const finalStats = (await this.getSessionById(sessionId))?.stats
-    emitRoom(`session:${sessionId}`, 'session:closed', { sessionId, status: 'completed', stats: finalStats })
+    const completedSession = await this.getSessionById(sessionId)
+    const finalStats = completedSession?.stats
+    emitSessionLifecycle(sessionId, 'session:closed', {
+      sessionId,
+      status: 'completed',
+      stats: finalStats,
+    })
     emitRoom(`session:${sessionId}:staff`, 'session:closed', { sessionId, status: 'completed', stats: finalStats })
-    return await this.getSessionById(sessionId)
+    fireAttendanceEvent({ type: 'SESSION_ENDED', sessionId })
+    return completedSession
   },
 
   // ─── Dynamic Rotating QR Engine ─────────────────────────────────────────────

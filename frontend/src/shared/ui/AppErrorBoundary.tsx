@@ -18,6 +18,21 @@ export class AppErrorBoundary extends React.Component<{ children: React.ReactNod
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     console.error('[UniS ErrorBoundary]', error, info.componentStack)
+    const msg = error?.message || ''
+    const isChunkError =
+      /Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk|Unable to preload CSS/i.test(
+        msg
+      )
+    if (isChunkError && typeof window !== 'undefined') {
+      try {
+        const lastReload = Number(window.sessionStorage.getItem('unis_chunk_reload_at') || '0')
+        if (!Number.isFinite(lastReload) || Date.now() - lastReload > 15000) {
+          window.sessionStorage.setItem('unis_chunk_reload_at', String(Date.now()))
+          window.location.reload()
+          return
+        }
+      } catch (_e) {}
+    }
   }
 
   render() {

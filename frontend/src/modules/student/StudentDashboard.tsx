@@ -14,6 +14,7 @@ import { StatCard } from '../../shared/ui/StatCard'
 import { useAuth } from '../auth/AuthContext'
 import { useSystemConfig } from '../system/SystemConfigContext'
 import { attendanceApi, timetableApi } from '../../services/api'
+import { getAttendanceSocket } from '../../services/socket'
 import { AttendanceStatusBadge } from '../../shared/attendance'
 
 export function StudentDashboard() {
@@ -26,13 +27,16 @@ export function StudentDashboard() {
   const [todayClasses, setTodayClasses] = useState<any[]>([])
 
   useEffect(() => {
-    async function load() {
+    let activeFlag = true
+
+    async function loadInitial() {
       try {
         const [sumRes, sessRes, ttRes] = await Promise.all([
           attendanceApi.getMySummary(),
           attendanceApi.listSessions({ status: 'active' }),
           timetableApi.getMy(),
         ])
+        if (!activeFlag) return
         if (sumRes.success) setSummary(sumRes.data)
         if (sessRes.success) {
           const active = (sessRes.data || []).find((s: any) => s.status === 'active') || null
@@ -46,7 +50,69 @@ export function StudentDashboard() {
         }
       } catch (_e) {}
     }
-    load()
+
+    async function syncLive(includeSummary = false) {
+      try {
+        if (includeSummary) {
+          const [sessRes, sumRes] = await Promise.all([
+            attendanceApi.listSessions({ status: 'active' }),
+            attendanceApi.getMySummary(),
+          ])
+          if (!activeFlag) return
+          if (sessRes.success) {
+            const active = (sessRes.data || []).find((s: any) => s.status === 'active') || null
+            setLiveSession(active)
+          }
+          if (sumRes.success) setSummary(sumRes.data)
+        } else {
+          const sessRes = await attendanceApi.listSessions({ status: 'active' })
+          if (!activeFlag) return
+          if (sessRes.success) {
+            const active = (sessRes.data || []).find((s: any) => s.status === 'active') || null
+            setLiveSession(active)
+          }
+        }
+      } catch (_e) {}
+    }
+
+    loadInitial()
+
+    const syncIfVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      syncLive(false)
+    }
+
+    window.addEventListener('focus', syncIfVisible)
+    document.addEventListener('visibilitychange', syncIfVisible)
+    const pollTimer = window.setInterval(syncIfVisible, 8000)
+
+    const sock = getAttendanceSocket()
+    const onSessionOnly = () => syncLive(false)
+    const onWithSummary = () => syncLive(true)
+
+    if (sock) {
+      sock.on('session:started', onSessionOnly)
+      sock.on('session:resumed', onSessionOnly)
+      sock.on('session:paused', onSessionOnly)
+      sock.on('session:closed', onWithSummary)
+      sock.on('attendance:marked', onWithSummary)
+      sock.on('connect', onWithSummary)
+    }
+
+    return () => {
+      activeFlag = false
+      window.removeEventListener('focus', syncIfVisible)
+      document.removeEventListener('visibilitychange', syncIfVisible)
+      window.clearInterval(pollTimer)
+      if (sock) {
+        sock.off('session:started', onSessionOnly)
+        sock.off('session:resumed', onSessionOnly)
+        sock.off('session:paused', onSessionOnly)
+        sock.off('session:closed', onWithSummary)
+        sock.off('attendance:marked', onWithSummary)
+        sock.off('connect', onWithSummary)
+      }
+    }
   }, [])
 
   const studentName = user?.name || 'Student'
