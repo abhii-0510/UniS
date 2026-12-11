@@ -85,7 +85,7 @@ export function StudentMarkAttendancePage() {
     setIsLoading(true)
     setLoadError(null)
     try {
-      const res = await attendanceApi.listSessions()
+      const res = await attendanceApi.listSessions({ status: 'active,paused' })
       if (res.success) {
         const activeSessions = (res.data || []).filter(
           (s: any) => s.status === 'active' || s.status === 'paused'

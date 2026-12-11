@@ -1614,6 +1614,20 @@ export const academicService = {
       return await this.listTimetable({ faculty: userId, status: 'active' })
     }
     if (role === 'student') {
+      if (isDbConnected()) {
+        const activeEnr: any = await EnrollmentModel.findOne({ student: userId, status: 'active' })
+          .select('academicYear program semester section')
+          .sort({ createdAt: -1 })
+          .lean()
+        if (!activeEnr) return []
+        return await this.listTimetable({
+          academicYear: refId(activeEnr.academicYear),
+          program: refId(activeEnr.program),
+          semester: refId(activeEnr.semester),
+          section: activeEnr.section,
+          status: 'active',
+        })
+      }
       const myEnrollments = await this.listEnrollments({ student: userId, status: 'active' })
       if (myEnrollments.length === 0) return []
       const active = myEnrollments[0]

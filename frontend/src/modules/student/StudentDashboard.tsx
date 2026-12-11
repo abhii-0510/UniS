@@ -30,7 +30,7 @@ export function StudentDashboard() {
       try {
         const [sumRes, sessRes, ttRes] = await Promise.all([
           attendanceApi.getMySummary(),
-          attendanceApi.listSessions(),
+          attendanceApi.listSessions({ status: 'active' }),
           timetableApi.getMy(),
         ])
         if (sumRes.success) setSummary(sumRes.data)

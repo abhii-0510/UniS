@@ -1,10 +1,18 @@
 import { AttendanceSessionModel } from '../../models/AttendanceSession.model'
 import { AttendanceRecordModel } from '../../models/AttendanceRecord.model'
 import { AttendanceAnalyticsModel } from '../../models/AttendanceAnalytics.model'
+import { DepartmentModel } from '../../models/Department.model'
+import { ProgramModel } from '../../models/Program.model'
+import { AcademicYearModel } from '../../models/AcademicYear.model'
+import { SemesterModel } from '../../models/Semester.model'
+import { SubjectModel } from '../../models/Subject.model'
+import { EnrollmentModel } from '../../models/Enrollment.model'
+import { TimetableEntryModel } from '../../models/TimetableEntry.model'
 import { isDbConnected } from '../../config/db'
 import { academicService, AppValidationError, refId } from '../../services/academicService'
 import { attendanceEngine } from '../../services/attendanceEngine.service'
 import { userService } from '../../services/userService'
+import { reportingStore } from '../reporting/reporting.store'
 import {
   ActorContext,
   AnalyticsFilters,
@@ -97,56 +105,88 @@ export const analyticsAggregationService = {
    */
   async loadRawDataset() {
     const dbOnline = isDbConnected()
-    const [
-      depts,
-      progs,
-      years,
-      semesters,
-      subjects,
-      enrollments,
-      timetable,
-      users,
-      rawSessions,
-      rawRecords,
-    ] = await Promise.all([
-      academicService.listDepartments({}),
-      academicService.listPrograms({}),
-      academicService.listAcademicYears(),
-      academicService.listSemesters({}),
-      academicService.listSubjects({}),
-      academicService.listEnrollments({ status: 'active' }),
-      academicService.listTimetable({ status: 'active' }),
-      userService.getAllUsersRaw(),
-      dbOnline
-        ? AttendanceSessionModel.find().sort({ startTime: 1 }).lean()
-        : Promise.resolve([...attendanceEngine.memStore.sessions]),
-      dbOnline
-        ? AttendanceRecordModel.find()
-            .select('studentId sessionId subjectId facultyId status markedAt verificationStatus riskScore')
-            .sort({ markedAt: 1 })
-            .lean()
-        : Promise.resolve([...attendanceEngine.memStore.records]),
-    ])
+    const canCache = dbOnline && process.env.NODE_ENV !== 'test'
 
-    const includesSeedData = rawSessions.some((s: any) =>
-      String(s.sessionCode || '').startsWith('ATT-SEED-')
-    )
-
-    return {
-      dbOnline,
-      dataSource: (dbOnline ? 'mongodb' : 'hybrid-memory-store') as 'mongodb' | 'hybrid-memory-store',
-      includesSeedData,
-      depts,
-      progs,
-      years,
-      semesters,
-      subjects,
-      enrollments,
-      timetable,
-      users,
-      rawSessions,
-      rawRecords,
+    if (canCache) {
+      const cached = reportingStore.analyticsDataset
+      if (cached && Date.now() <= cached.expiresAt) {
+        return cached.value
+      }
+      if (reportingStore.analyticsInflight) {
+        return reportingStore.analyticsInflight
+      }
     }
+
+    const fetchPromise = (async () => {
+      const [
+        depts,
+        progs,
+        years,
+        semesters,
+        subjects,
+        enrollments,
+        timetable,
+        users,
+        rawSessions,
+        rawRecords,
+      ] = await Promise.all([
+        dbOnline ? DepartmentModel.find().lean() : academicService.listDepartments({}),
+        dbOnline ? ProgramModel.find().lean() : academicService.listPrograms({}),
+        dbOnline ? AcademicYearModel.find().lean() : academicService.listAcademicYears(),
+        dbOnline ? SemesterModel.find().lean() : academicService.listSemesters({}),
+        dbOnline ? SubjectModel.find().lean() : academicService.listSubjects({}),
+        dbOnline ? EnrollmentModel.find({ status: 'active' }).lean() : academicService.listEnrollments({ status: 'active' }),
+        dbOnline ? TimetableEntryModel.find({ status: 'active' }).lean() : academicService.listTimetable({ status: 'active' }),
+        userService.getAllUsersRaw(),
+        dbOnline
+          ? AttendanceSessionModel.find().sort({ startTime: 1 }).lean()
+          : Promise.resolve([...attendanceEngine.memStore.sessions]),
+        dbOnline
+          ? AttendanceRecordModel.find()
+              .select('studentId sessionId subjectId facultyId status markedAt verificationStatus riskScore')
+              .sort({ markedAt: 1 })
+              .lean()
+          : Promise.resolve([...attendanceEngine.memStore.records]),
+      ])
+
+      const includesSeedData = rawSessions.some((s: any) =>
+        String(s.sessionCode || '').startsWith('ATT-SEED-')
+      )
+
+      const result = {
+        dbOnline,
+        dataSource: (dbOnline ? 'mongodb' : 'hybrid-memory-store') as 'mongodb' | 'hybrid-memory-store',
+        includesSeedData,
+        depts,
+        progs,
+        years,
+        semesters,
+        subjects,
+        enrollments,
+        timetable,
+        users,
+        rawSessions,
+        rawRecords,
+      }
+
+      if (canCache) {
+        reportingStore.analyticsDataset = { value: result, expiresAt: Date.now() + 8000 }
+      }
+      return result
+    })()
+
+    if (canCache) {
+      reportingStore.analyticsInflight = fetchPromise
+      try {
+        return await fetchPromise
+      } finally {
+        if (reportingStore.analyticsInflight === fetchPromise) {
+          reportingStore.analyticsInflight = null
+        }
+      }
+    }
+
+    return fetchPromise
   },
 
   /**

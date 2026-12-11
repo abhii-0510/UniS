@@ -1,6 +1,7 @@
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
+import mongoose from 'mongoose'
 import { v4 as uuidv4 } from 'uuid'
 import { AttendanceSessionModel, SessionStatus } from '../models/AttendanceSession.model'
 import { AttendanceRecordModel, AttendanceStatus, VerificationStatus } from '../models/AttendanceRecord.model'
@@ -8,6 +9,7 @@ import { QRTokenModel } from '../models/QRToken.model'
 import { AttendanceAuditLogModel } from '../models/AttendanceAuditLog.model'
 import { ClassroomModel } from '../models/Classroom.model'
 import { EnrollmentModel } from '../models/Enrollment.model'
+import { SubjectModel } from '../models/Subject.model'
 import { isDbConnected } from '../config/db'
 import { haversineDistance } from '../shared/utils/haversine'
 import { academicService, AppValidationError, refId } from './academicService'
@@ -581,7 +583,10 @@ export const attendanceEngine = {
     let sessions: any[] = []
     if (isDbConnected()) {
       const q: any = {}
-      if (filters.status) q.status = filters.status
+      if (filters.status) {
+        const statuses = filters.status.split(',').map((s) => s.trim()).filter(Boolean)
+        q.status = statuses.length > 1 ? { $in: statuses } : statuses[0]
+      }
       if (filters.facultyId) q.facultyId = filters.facultyId
       if (filters.subjectId) q.subjectId = filters.subjectId
       if (filters.classroomId) q.classroomId = filters.classroomId
@@ -678,8 +683,11 @@ export const attendanceEngine = {
         ...(filters.role === 'student' ? { myRecord: myRecMap.get(refId(d)) || null } : {}),
       }))
     } else {
+      const statusSet = filters.status
+        ? new Set(filters.status.split(',').map((s) => s.trim()).filter(Boolean))
+        : null
       const filtered = memStore.sessions
-        .filter((s) => (!filters.status || s.status === filters.status))
+        .filter((s) => (!statusSet || statusSet.has(s.status)))
         .filter((s) => (!filters.facultyId || refId(s.facultyId) === filters.facultyId))
         .filter((s) => (!filters.subjectId || refId(s.subjectId) === filters.subjectId))
         .filter((s) => (!filters.classroomId || refId(s.classroomId) === filters.classroomId))
@@ -1901,6 +1909,96 @@ export const attendanceEngine = {
   },
 
   async getStudentSummary(studentId: string) {
+    if (isDbConnected() && mongoose.isValidObjectId(studentId)) {
+      const stuObjId = new mongoose.Types.ObjectId(studentId)
+      const [statusRows, recentRecords, activeEnr] = await Promise.all([
+        AttendanceRecordModel.aggregate([
+          { $match: { studentId: stuObjId } },
+          {
+            $group: {
+              _id: { subjectId: '$subjectId', status: '$status' },
+              count: { $sum: 1 },
+            },
+          },
+        ]),
+        AttendanceRecordModel.find({ studentId })
+          .select('subjectId sessionId status markedAt distanceFromClassroom verificationStatus')
+          .populate('subjectId', 'name code')
+          .populate('sessionId', 'sessionCode startTime')
+          .sort({ markedAt: -1 })
+          .limit(8)
+          .lean(),
+        EnrollmentModel.findOne({ student: studentId, status: 'active' })
+          .select('program semester')
+          .sort({ createdAt: -1 })
+          .lean(),
+      ])
+
+      const subjects = activeEnr
+        ? await SubjectModel.find({
+            program: (activeEnr as any).program,
+            semester: (activeEnr as any).semester,
+          })
+            .select('name code credits subjectType')
+            .lean()
+        : []
+
+      let present = 0
+      let late = 0
+      let absent = 0
+      let excused = 0
+      const perSub = new Map<string, { attended: number; total: number }>()
+
+      for (const row of statusRows) {
+        const st = String(row._id?.status || '')
+        const subKey = String(row._id?.subjectId || '')
+        const cnt = Number(row.count || 0)
+
+        if (st === 'present') present += cnt
+        else if (st === 'late') late += cnt
+        else if (st === 'absent') absent += cnt
+        else if (st === 'excused') excused += cnt
+
+        if (st !== 'rejected' && st !== 'pending') {
+          const cur = perSub.get(subKey) || { attended: 0, total: 0 }
+          cur.total += cnt
+          if (st === 'present' || st === 'late' || st === 'excused') cur.attended += cnt
+          perSub.set(subKey, cur)
+        }
+      }
+
+      const attended = present + late + excused
+      const total = attended + absent
+      const overallPercentage = total > 0 ? Number(((attended / total) * 100).toFixed(1)) : 100
+
+      const subjectBreakdown = subjects.map((sub: any) => {
+        const sid = refId(sub)
+        const bucket = perSub.get(sid) || { attended: 0, total: 0 }
+        const pct = bucket.total > 0 ? Number(((bucket.attended / bucket.total) * 100).toFixed(1)) : 100
+        return {
+          subjectId: sid,
+          code: sub.code,
+          name: sub.name,
+          attended: bucket.attended,
+          total: bucket.total,
+          percentage: pct,
+          atRisk: bucket.total > 0 && pct < 75,
+        }
+      })
+
+      return {
+        overallPercentage,
+        attended,
+        total,
+        present,
+        late,
+        absent,
+        excused,
+        subjects: subjectBreakdown,
+        recentRecords,
+      }
+    }
+
     const records = await this.getStudentHistory(studentId, {})
     const enrollments = await academicService.listEnrollments({ student: studentId, status: 'active' })
     const activeEnr = enrollments[0]
@@ -1959,53 +2057,82 @@ export const attendanceEngine = {
   },
 
   async getAdminOverview() {
-    const [sessions, recSummary, logs, depts, progs, classrooms] = await Promise.all([
-      this.listSessions({}),
-      isDbConnected()
-        ? AttendanceRecordModel.aggregate([
-            {
-              $group: {
-                _id: null,
-                total: { $sum: 1 },
-                countable: {
-                  $sum: {
-                    $cond: [{ $and: [{ $ne: ['$status', 'rejected'] }, { $ne: ['$status', 'pending'] }] }, 1, 0],
-                  },
-                },
-                attended: {
-                  $sum: { $cond: [{ $in: ['$status', ['present', 'late', 'excused']] }, 1, 0] },
-                },
-                flagged: {
-                  $sum: { $cond: [{ $in: ['$verificationStatus', ['suspicious', 'needs_review']] }, 1, 0] },
+    if (isDbConnected()) {
+      const [statusAgg, recentSessions, recSummary, logs, depts, progs, classrooms] = await Promise.all([
+        AttendanceSessionModel.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
+        AttendanceSessionModel.find()
+          .populate('subjectId', 'name code')
+          .populate('facultyId', 'name erpId')
+          .populate('classroomId', 'roomNumber building')
+          .sort({ createdAt: -1 })
+          .limit(10)
+          .lean(),
+        AttendanceRecordModel.aggregate([
+          {
+            $group: {
+              _id: null,
+              total: { $sum: 1 },
+              countable: {
+                $sum: {
+                  $cond: [{ $and: [{ $ne: ['$status', 'rejected'] }, { $ne: ['$status', 'pending'] }] }, 1, 0],
                 },
               },
+              attended: {
+                $sum: { $cond: [{ $in: ['$status', ['present', 'late', 'excused']] }, 1, 0] },
+              },
+              flagged: {
+                $sum: { $cond: [{ $in: ['$verificationStatus', ['suspicious', 'needs_review']] }, 1, 0] },
+              },
             },
-          ])
-        : Promise.resolve([
-            {
-              total: memStore.records.length,
-              countable: memStore.records.filter((r) => r.status !== 'rejected' && r.status !== 'pending').length,
-              attended: memStore.records.filter((r) => r.status === 'present' || r.status === 'late' || r.status === 'excused').length,
-              flagged: memStore.records.filter((r) => r.verificationStatus === 'suspicious' || r.verificationStatus === 'needs_review').length,
-            },
-          ]),
+          },
+        ]),
+        this.getAuditLogs({ limit: 10 }),
+        academicService.listDepartments({}),
+        academicService.listPrograms({}),
+        academicService.listClassrooms({}),
+      ])
+
+      const byStatus = new Map<string, number>(statusAgg.map((r: any) => [String(r._id), Number(r.count || 0)]))
+      const totalSessions = Array.from(byStatus.values()).reduce((a, b) => a + b, 0)
+      const agg = recSummary[0] || { total: 0, countable: 0, attended: 0, flagged: 0 }
+      const overallRate = agg.countable > 0 ? Number(((agg.attended / agg.countable) * 100).toFixed(1)) : 0
+
+      return {
+        totalSessions,
+        activeSessionsCount: byStatus.get('active') || 0,
+        pausedSessionsCount: byStatus.get('paused') || 0,
+        completedSessionsCount: byStatus.get('completed') || 0,
+        totalAttendanceRecords: agg.total,
+        overallAttendanceRate: overallRate,
+        flaggedAttemptsCount: agg.flagged,
+        departmentsCount: depts.length,
+        programsCount: progs.length,
+        classroomsCount: classrooms.length,
+        recentSessions,
+        recentAuditLogs: logs.slice(0, 10),
+      }
+    }
+
+    const [sessions, logs, depts, progs, classrooms] = await Promise.all([
+      this.listSessions({}),
       this.getAuditLogs({ limit: 20 }),
       academicService.listDepartments({}),
       academicService.listPrograms({}),
       academicService.listClassrooms({}),
     ])
 
-    const agg = recSummary[0] || { total: 0, countable: 0, attended: 0, flagged: 0 }
-    const overallRate = agg.countable > 0 ? Number(((agg.attended / agg.countable) * 100).toFixed(1)) : 0
+    const countable = memStore.records.filter((r) => r.status !== 'rejected' && r.status !== 'pending')
+    const attended = countable.filter((r) => r.status === 'present' || r.status === 'late' || r.status === 'excused').length
+    const overallRate = countable.length > 0 ? Number(((attended / countable.length) * 100).toFixed(1)) : 0
 
     return {
       totalSessions: sessions.length,
       activeSessionsCount: sessions.filter((s) => s.status === 'active').length,
       pausedSessionsCount: sessions.filter((s) => s.status === 'paused').length,
       completedSessionsCount: sessions.filter((s) => s.status === 'completed').length,
-      totalAttendanceRecords: agg.total,
+      totalAttendanceRecords: memStore.records.length,
       overallAttendanceRate: overallRate,
-      flaggedAttemptsCount: agg.flagged,
+      flaggedAttemptsCount: memStore.records.filter((r) => r.verificationStatus === 'suspicious' || r.verificationStatus === 'needs_review').length,
       departmentsCount: depts.length,
       programsCount: progs.length,
       classroomsCount: classrooms.length,

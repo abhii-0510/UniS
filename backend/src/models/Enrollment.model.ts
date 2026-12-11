@@ -46,6 +46,7 @@ const EnrollmentSchema = new Schema<IEnrollment>(
 )
 
 EnrollmentSchema.index({ student: 1, program: 1, semester: 1 }, { unique: true })
+EnrollmentSchema.index({ student: 1, status: 1 })
 EnrollmentSchema.index({ program: 1, semester: 1, section: 1, status: 1 })
 
 export const EnrollmentModel =

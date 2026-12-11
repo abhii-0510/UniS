@@ -102,6 +102,7 @@ const AttendanceRecordSchema = new Schema<IAttendanceRecord>(
 AttendanceRecordSchema.index({ studentId: 1, sessionId: 1 }, { unique: true })
 AttendanceRecordSchema.index({ sessionId: 1, status: 1 })
 AttendanceRecordSchema.index({ studentId: 1, subjectId: 1 })
+AttendanceRecordSchema.index({ studentId: 1, markedAt: -1 })
 
 export const AttendanceRecordModel =
   mongoose.models.AttendanceRecord ||

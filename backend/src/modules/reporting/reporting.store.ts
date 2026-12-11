@@ -2,6 +2,8 @@ export const reportingStore = {
   configs: [] as any[],
   reports: [] as any[],
   cache: new Map<string, { value: any; expiresAt: number }>(),
+  analyticsDataset: null as { value: any; expiresAt: number } | null,
+  analyticsInflight: null as Promise<any> | null,
 }
 
 export function getReportCache<T = any>(key: string): T | null {
@@ -24,4 +26,6 @@ export function setReportCache(key: string, value: any, ttlMs = 15000) {
 
 export function clearReportCache() {
   reportingStore.cache.clear()
+  reportingStore.analyticsDataset = null
+  reportingStore.analyticsInflight = null
 }
